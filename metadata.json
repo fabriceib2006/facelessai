@@ -1,0 +1,6 @@
+{
+  "name": "FacelessAI",
+  "description": "Automated faceless YouTube video production and scheduling control plane (Phase 1 Foundation).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

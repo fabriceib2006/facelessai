@@ -1,0 +1,81 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/config/admin) &&
+        (
+          get(/databases/$(database)/documents/config/admin).data.ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/config/admin).data.uid == request.auth.uid
+        );
+    }
+
+    // Never allow any client to read or write server-only secrets (e.g. secrets/youtube)
+    match /secrets/{docId} {
+      allow read, write: if false;
+    }
+
+    // Owner config document: allow first authenticated user to claim if missing, otherwise owner-only
+    match /config/admin {
+      allow read: if isOwner();
+      allow create: if isSignedIn() && !exists(/databases/$(database)/documents/config/admin);
+      allow update, delete: if isOwner();
+    }
+
+    match /channels/{channelId} {
+      allow read, write: if isOwner();
+    }
+
+    match /schedules/{scheduleId} {
+      allow read, write: if isOwner();
+    }
+
+    match /videos/{videoId} {
+      allow read, write: if isOwner();
+    }
+
+    match /keyState/{slotId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
+    match /videoMetrics/{videoId} {
+      allow read: if isOwner();
+      allow write: if false;
+
+      match /snapshots/{snapshotId} {
+        allow read: if isOwner();
+        allow write: if false;
+      }
+    }
+
+    match /strategies/{channelId} {
+      allow read: if isOwner();
+      allow write: if false;
+
+      match /weeks/{weekId} {
+        allow read: if isOwner();
+        allow write: if false;
+      }
+    }
+
+    match /quota/{docId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
+    match /skippedSlots/{slotKey} {
+      allow read, write: if isOwner();
+    }
+
+    match /schedulerState/{docId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+  }
+}
