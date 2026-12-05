@@ -14,6 +14,16 @@ class SerialRenderQueue {
     };
   }
 
+  cancel(videoId: string): boolean {
+    const initialLen = this.pendingIds.length;
+    this.pendingIds = this.pendingIds.filter((id) => id !== videoId);
+    if (this.pendingIds.length < initialLen) {
+      logger.info('Cancelled pending render job', { videoId });
+      return true;
+    }
+    return false;
+  }
+
   enqueue<T>(videoId: string, task: () => Promise<T>): Promise<T> {
     this.pendingIds.push(videoId);
     logger.info('Enqueued render/pipeline job', {

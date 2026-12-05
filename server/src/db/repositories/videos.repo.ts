@@ -87,6 +87,11 @@ function mapVideoDoc(id: string, data: Record<string, unknown>): Video {
       data.destinations && typeof data.destinations === 'object'
         ? (data.destinations as Video['destinations'])
         : undefined,
+    deletedAt: typeof data.deletedAt === 'number' ? data.deletedAt : null,
+    deletedFrom:
+      data.deletedFrom === 'app' || data.deletedFrom === 'youtube'
+        ? data.deletedFrom
+        : null,
   };
 }
 
@@ -94,6 +99,7 @@ export interface ListVideosFilter {
   channelId?: string;
   status?: VideoStatus;
   limitCount?: number;
+  includeDeleted?: boolean;
 }
 
 const OPTIONAL_FIELDS: Array<keyof UpdateVideoInput> = [
@@ -126,31 +132,66 @@ const OPTIONAL_FIELDS: Array<keyof UpdateVideoInput> = [
   'slotKey',
   'titleTest',
   'destinations',
+  'deletedAt',
+  'deletedFrom',
 ];
 
 export const videosRepo = {
   async list(filter: ListVideosFilter = {}): Promise<Video[]> {
     const db = getFirestoreDb();
     const limitCount = filter.limitCount ?? 100;
-    let query: FirebaseFirestore.Query = db.collection(COLLECTION);
+    const base = db.collection(COLLECTION);
 
+    // Avoid composite Firestore indexes by never combining .where() with .orderBy() on another field.
+    let items: Video[];
     if (filter.channelId) {
-      query = query.where('channelId', '==', filter.channelId);
-    }
-    if (filter.status) {
-      query = query.where('status', '==', filter.status);
+      const snapshot = await base.where('channelId', '==', filter.channelId).get();
+      items = snapshot.docs.map((doc) => mapVideoDoc(doc.id, doc.data()));
+    } else if (filter.status) {
+      const snapshot = await base.where('status', '==', filter.status).get();
+      items = snapshot.docs.map((doc) => mapVideoDoc(doc.id, doc.data()));
+    } else {
+      const fetchLimit = filter.includeDeleted ? limitCount : Math.max(limitCount, 200);
+      const snapshot = await base.orderBy('createdAt', 'desc').limit(fetchLimit).get();
+      items = snapshot.docs.map((doc) => mapVideoDoc(doc.id, doc.data()));
     }
 
-    const snapshot = await query.orderBy('createdAt', 'desc').limit(limitCount).get();
-    return snapshot.docs.map((doc) => mapVideoDoc(doc.id, doc.data()));
+    if (filter.status) {
+      items = items.filter((v) => v.status === filter.status);
+    } else if (!filter.includeDeleted) {
+      items = items.filter((v) => v.status !== 'deleted' && !v.deletedAt);
+    }
+
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    return items.slice(0, limitCount);
   },
 
   async findBySlotKey(slotKey: string): Promise<Video | null> {
     const db = getFirestoreDb();
-    const snap = await db.collection(COLLECTION).where('slotKey', '==', slotKey).limit(1).get();
+    const snap = await db.collection(COLLECTION).where('slotKey', '==', slotKey).limit(10).get();
     if (snap.empty) return null;
-    const doc = snap.docs[0];
-    return mapVideoDoc(doc.id, doc.data());
+    const docs = snap.docs.map((doc) => mapVideoDoc(doc.id, doc.data()));
+    return docs.find((v) => v.status !== 'deleted' && !v.deletedAt) ?? null;
+  },
+
+  async softDelete(videoId: string, deletedFrom: 'app' | 'youtube'): Promise<Video> {
+    return this.update(videoId, {
+      status: 'deleted',
+      deletedAt: Date.now(),
+      deletedFrom,
+      scheduledFor: null,
+    });
+  },
+
+  async listActiveYouTubeVideos(): Promise<Video[]> {
+    const items = await this.list({ limitCount: 500, includeDeleted: false });
+    return items.filter(
+      (v) =>
+        Boolean(v.youtubeVideoId) &&
+        v.status !== 'deleted' &&
+        !v.deletedAt &&
+        (v.status === 'scheduled' || v.status === 'published')
+    );
   },
 
   async getById(videoId: string): Promise<Video | null> {

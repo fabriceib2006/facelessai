@@ -72,6 +72,12 @@ export function parseFirestoreError(error: unknown): FirestoreErrorDetails {
     ) {
       rawCode = 'unavailable';
     } else if (
+      message.toLowerCase().includes('failed-precondition') ||
+      message.toLowerCase().includes('failed_precondition') ||
+      message.toLowerCase().includes('requires an index')
+    ) {
+      rawCode = 'failed-precondition';
+    } else if (
       message.toLowerCase().includes('resource-exhausted') ||
       message.toLowerCase().includes('quota')
     ) {
@@ -101,13 +107,16 @@ export function parseFirestoreError(error: unknown): FirestoreErrorDetails {
       hint = 'Session expired or missing credentials. Please sign out and sign in again.';
       break;
     case 'failed-precondition':
-      hint = 'Operation was rejected by Firestore. Database index or state may still be preparing.';
+      hint = "We're preparing your data, try again in a few minutes.";
       break;
   }
 
   return {
     code,
-    message,
+    message:
+      code === 'failed-precondition'
+        ? "We're preparing your data, try again in a few minutes"
+        : message,
     hint,
     raw: `[${code}] ${message}`,
   };

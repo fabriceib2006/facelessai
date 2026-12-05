@@ -21,6 +21,7 @@ import { createLogger } from '../utils/logger.js';
 import { cleanupExpiredWorkspaces } from '../utils/workspace.js';
 import { schedulerConfig } from './config.js';
 import { computeUpcomingSlots } from './slotCalculator.js';
+import { youtubeSyncService } from '../uploader/index.js';
 
 const logger = createLogger('scheduler');
 const GLOBAL_STATE_DOC = 'global';
@@ -28,6 +29,7 @@ const GLOBAL_STATE_DOC = 'global';
 let cronTask: ScheduledTask | null = null;
 let dailyAnalyticsTask: ScheduledTask | null = null;
 let weeklyStrategyTask: ScheduledTask | null = null;
+let youtubeSyncTask: ScheduledTask | null = null;
 let isTicking = false;
 let cachedRunning = true;
 let cachedLastTickAt: number | null = null;
@@ -155,8 +157,13 @@ export const schedulerService = {
       });
     });
 
-    // Daily analytics sync at 03:15 UTC
+    // Daily analytics sync & WebSub lease renewal at 03:15 UTC
     dailyAnalyticsTask = cron.schedule('15 3 * * *', () => {
+      void youtubeSyncService.renewWebSubIfNeeded().catch((err) => {
+        logger.warn('Daily WebSub lease check failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
       if (analyticsHook) {
         void analyticsHook().catch((err) => {
           logger.error('Daily analytics sync cron failed', {
@@ -177,7 +184,19 @@ export const schedulerService = {
       }
     });
 
-    logger.info('Started scheduler crons (1m pipeline tick, daily analytics, weekly strategy)');
+    // YouTube two-way sync polling every 2 minutes
+    const pollMinutes = Math.max(1, schedulerConfig.youtubeSyncPollMinutes);
+    youtubeSyncTask = cron.schedule(`*/${pollMinutes} * * * *`, () => {
+      void youtubeSyncService.syncYouTubeVideos({ trigger: 'polling' }).catch((err) => {
+        logger.warn('2-minute YouTube sync polling failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    });
+
+    logger.info(
+      `Started scheduler crons (1m pipeline tick, ${pollMinutes}m YouTube sync, daily analytics, weekly strategy)`
+    );
   },
 
   stop(): void {
@@ -187,6 +206,8 @@ export const schedulerService = {
     dailyAnalyticsTask = null;
     weeklyStrategyTask?.stop();
     weeklyStrategyTask = null;
+    youtubeSyncTask?.stop();
+    youtubeSyncTask = null;
   },
 
   async setRunning(running: boolean): Promise<SchedulerStatus> {
@@ -316,6 +337,13 @@ export const schedulerService = {
           });
         }
       }
+
+      // 2b. Fresh YouTube two-way delete & status check (rate limited to 30s)
+      await youtubeSyncService.syncYouTubeVideos({ trigger: 'scheduler_tick' }).catch((err) => {
+        logger.warn('YouTube sync in scheduler tick encountered error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
 
       // 3. Evaluate upcoming active slots
       const [schedules, channels, skipped, quotaUsed] = await Promise.all([

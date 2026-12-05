@@ -47,7 +47,9 @@ export function rankTopicPerformance(
 } {
   const items: TopicPerformanceItem[] = [];
   for (const v of videos) {
+    if (v.status === 'deleted' || v.deletedAt) continue;
     const m = metricsByVideoId.get(v.id);
+    if ((m as (VideoMetricSnapshot & { excluded?: boolean }) | undefined)?.excluded) continue;
     if (!m && !v.youtubeVideoId) continue;
     items.push({
       videoId: v.id,
@@ -280,7 +282,7 @@ export const analyticsService = {
     const nowMs = Date.now();
 
     for (const video of videos) {
-      if (!video.youtubeVideoId) continue;
+      if (!video.youtubeVideoId || video.status === 'deleted' || video.deletedAt) continue;
       try {
         const stats = await fetchYouTubeVideoStats(accessToken, video.youtubeVideoId);
         if (!stats) continue;
@@ -365,19 +367,28 @@ export const analyticsService = {
     }
 
     const db = getFirestoreDb();
-    const [videos, metricsSnap, strategiesSnap] = await Promise.all([
-      videosRepo.list({ channelId, limitCount: 150 }),
-      db.collection(FIRESTORE_COLLECTIONS.VIDEO_METRICS).limit(200).get(),
+    const [allVideos, metricsSnap, strategiesSnap] = await Promise.all([
+      videosRepo.list({ channelId, includeDeleted: true, limitCount: 250 }),
+      db.collection(FIRESTORE_COLLECTIONS.VIDEO_METRICS).limit(250).get(),
       db.collection(FIRESTORE_COLLECTIONS.STRATEGIES).limit(50).get(),
     ]);
+
+    const deletedVideoIds = new Set(
+      allVideos.filter((v) => v.status === 'deleted' || Boolean(v.deletedAt)).map((v) => v.id)
+    );
+    const activeVideos = allVideos.filter(
+      (v) => v.status !== 'deleted' && !v.deletedAt
+    );
 
     const metricsMap = new Map<string, VideoMetricSnapshot>();
     const metrics: VideoMetricSnapshot[] = [];
     for (const d of metricsSnap.docs) {
-      const m = d.data() as VideoMetricSnapshot;
+      const m = d.data() as VideoMetricSnapshot & { excluded?: boolean };
       if (channelId && m.channelId !== channelId) continue;
+      const vid = m.videoId || d.id;
+      if (m.excluded || deletedVideoIds.has(vid)) continue;
       metrics.push({ ...m, id: d.id });
-      metricsMap.set(m.videoId || d.id, m);
+      metricsMap.set(vid, m);
     }
 
     const strategies: ChannelStrategy[] = [];
@@ -389,7 +400,7 @@ export const analyticsService = {
 
     return {
       metrics,
-      performance: rankTopicPerformance(videos, metricsMap),
+      performance: rankTopicPerformance(activeVideos, metricsMap),
       strategies,
     };
   },

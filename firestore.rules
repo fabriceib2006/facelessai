@@ -77,5 +77,15 @@ service cloud.firestore {
       allow read: if isOwner();
       allow write: if false;
     }
+
+    match /userSettings/{userId} {
+      allow read, write: if isSignedIn() && (request.auth.uid == userId || isOwner());
+    }
+
+    match /youtubeSyncState/{docId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
   }
 }
+

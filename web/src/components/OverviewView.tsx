@@ -1,14 +1,16 @@
 import {
+  AlertTriangle,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronRight,
   Film,
   Plus,
+  RefreshCw,
   Sparkles,
   Tv,
-  Youtube,
   Video as VideoIcon,
-  Check,
+  Youtube,
 } from 'lucide-react';
 import {
   type Channel,
@@ -16,6 +18,7 @@ import {
   type KeyPoolStatusResponse,
   type Schedule,
   type Video,
+  type YouTubeSyncStatus,
 } from '../../../shared/src/index.ts';
 import type { NavTab } from './Sidebar.tsx';
 
@@ -27,6 +30,9 @@ interface OverviewViewProps {
   healthError: string | null;
   keyPool: KeyPoolStatusResponse | null;
   connectionOk: boolean | null;
+  ytSyncStatus: YouTubeSyncStatus | null;
+  onSyncYouTube?: () => void;
+  syncingYouTube?: boolean;
   onNavigate: (tab: NavTab) => void;
   onOpenCreateChannel: () => void;
   onOpenCreateSchedule: () => void;
@@ -39,20 +45,26 @@ export function OverviewView({
   schedules,
   videos,
   health,
+  ytSyncStatus,
+  onSyncYouTube,
+  syncingYouTube,
   onNavigate,
   onOpenCreateChannel,
   onOpenCreateSchedule,
   onOpenCreateVideo,
   userEmail,
 }: OverviewViewProps) {
-  const publishedVideosCount = videos.filter((v) => v.status === 'published').length;
-  const scheduledVideosCount = videos.filter((v) => v.status === 'scheduled').length;
-  const totalVideosMade = videos.filter((v) => ['ready', 'published', 'scheduled'].includes(v.status)).length;
+  const activeVideos = videos.filter((v) => v.status !== 'deleted' && !v.deletedAt);
+  const publishedVideosCount = activeVideos.filter((v) => v.status === 'published').length;
+  const scheduledVideosCount = activeVideos.filter((v) => v.status === 'scheduled').length;
+  const totalVideosMade = activeVideos.filter((v) =>
+    ['ready', 'published', 'scheduled'].includes(v.status)
+  ).length;
 
   const hasChannel = channels.length > 0;
   const hasSchedule = schedules.length > 0;
   const youtubeConnected = Boolean(health?.youtubeConnected);
-  const hasVideo = videos.length > 0;
+  const hasVideo = activeVideos.length > 0;
 
   const completedStepsCount = [hasChannel, hasSchedule, youtubeConnected, hasVideo].filter(Boolean).length;
   const checklistProgressPct = Math.round((completedStepsCount / 4) * 100);
@@ -64,7 +76,7 @@ export function OverviewView({
   const capitalizedName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
 
   // Next scheduled video
-  const nextScheduledVideo = videos
+  const nextScheduledVideo = activeVideos
     .filter((v) => v.status === 'scheduled' && v.scheduledFor && v.scheduledFor > Date.now())
     .sort((a, b) => (a.scheduledFor ?? 0) - (b.scheduledFor ?? 0))[0];
 
@@ -75,6 +87,18 @@ export function OverviewView({
       })
     : null;
 
+  const lastSyncLabel = ytSyncStatus?.lastSyncAt
+    ? new Date(ytSyncStatus.lastSyncAt).toLocaleString([], {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : 'Never';
+  const syncModeLabel = ytSyncStatus?.syncMode ?? 'polling only';
+  const instantSyncOffLabel =
+    !ytSyncStatus?.instantSyncActive
+      ? ytSyncStatus?.instantSyncReason || 'Instant sync: off (polling every 2 min)'
+      : null;
+
   return (
     <div className="space-y-6 pb-24 md:pb-12 max-w-5xl mx-auto select-none">
       {/* Greeting */}
@@ -82,7 +106,7 @@ export function OverviewView({
         <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
           {greetingTime}, {capitalizedName}
         </h2>
-        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
           Here is the live status of your automated faceless video pipeline.
         </p>
       </div>
@@ -143,7 +167,7 @@ export function OverviewView({
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-xs font-bold text-slate-900 bg-white rounded-2xl hover:bg-slate-100 transition-all shadow-md active:scale-95 whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4 text-indigo-600" />
-              <span>Queue Video</span>
+              <span>Create a Video</span>
             </button>
           )}
 
@@ -187,7 +211,7 @@ export function OverviewView({
               { done: hasChannel, title: 'Create Channel', desc: 'Add niche & image style guide', action: onOpenCreateChannel, icon: Tv },
               { done: hasSchedule, title: 'Set Schedule', desc: 'Configure daily upload times', action: onOpenCreateSchedule, icon: CalendarClock },
               { done: youtubeConnected, title: 'Connect YouTube', desc: 'Authorize via Google OAuth', action: () => onNavigate('schedules'), icon: Youtube },
-              { done: hasVideo, title: 'Queue Video', desc: 'Plan your first automated video', action: onOpenCreateVideo, icon: Sparkles },
+              { done: hasVideo, title: 'Create a Video', desc: 'Plan your first automated video', action: onOpenCreateVideo, icon: Sparkles },
             ].map((step, idx) => {
               return (
                 <div
@@ -282,6 +306,55 @@ export function OverviewView({
           </div>
         </button>
       </div>
+
+      {/* System Status & Two-Way YouTube Sync */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Youtube className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              System Status
+            </h3>
+          </div>
+
+          {onSyncYouTube && (
+            <button
+              type="button"
+              disabled={syncingYouTube}
+              onClick={onSyncYouTube}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingYouTube ? 'animate-spin' : ''}`} />
+              <span>{syncingYouTube ? 'Syncing...' : 'Sync YouTube'}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700">
+            <div className="text-slate-500 dark:text-slate-400 font-medium">
+              Last YouTube sync: <span className="font-mono text-slate-900 dark:text-white">{lastSyncLabel}</span>
+            </div>
+          </div>
+          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 space-y-0.5">
+            <div className="text-slate-500 dark:text-slate-400 font-medium">
+              Sync mode: <span className="font-mono text-slate-900 dark:text-white">{syncModeLabel}</span>
+            </div>
+            {instantSyncOffLabel && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {instantSyncOffLabel}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {ytSyncStatus?.quotaPaused && ytSyncStatus.quotaWarning && (
+          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>{ytSyncStatus.quotaWarning}</span>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -6,7 +6,8 @@ export type VideoStatus =
   | 'ready'
   | 'scheduled'
   | 'published'
-  | 'failed';
+  | 'failed'
+  | 'deleted';
 
 export type AspectRatio = '16:9' | '9:16';
 
@@ -195,6 +196,21 @@ export interface Video {
   slotKey?: string;
   titleTest?: TitleTestRecord;
   destinations?: Record<string, DestinationResult>;
+  deletedAt?: number | null;
+  deletedFrom?: 'app' | 'youtube' | null;
+}
+
+export interface YouTubeSyncStatus {
+  lastSyncAt: number | null;
+  syncMode: 'instant + 2 min polling' | 'polling only';
+  instantSyncActive: boolean;
+  instantSyncReason?: string | null;
+  quotaPaused?: boolean;
+  quotaWarning?: string | null;
+  checked?: number;
+  deleted?: number;
+  updated?: number;
+  skipped?: string | null;
 }
 
 export type CreateVideoInput = Omit<Video, 'id' | 'createdAt'>;
@@ -205,6 +221,7 @@ export interface PlanVideoRequest {
   topic?: string;
   title?: string;
   targetLengthSeconds?: number;
+  scheduledFor?: number | null;
   videoId?: string;
 }
 
@@ -213,6 +230,7 @@ export interface PlanVideoResponse {
   plan: VideoPlan;
   providerUsed: string;
   modelUsed: string;
+  modelSwitchNotice?: string;
 }
 
 export interface SuggestTopicsRequest {
@@ -230,6 +248,7 @@ export interface SuggestTopicsResponse {
   suggestions: TopicSuggestion[];
   providerUsed: string;
   modelUsed: string;
+  modelSwitchNotice?: string;
 }
 
 export interface SuggestStyleRequest {
@@ -243,6 +262,7 @@ export interface SuggestStyleResponse {
   voiceId: string;
   providerUsed: string;
   modelUsed: string;
+  modelSwitchNotice?: string;
 }
 
 export interface VoiceOption {
@@ -333,6 +353,10 @@ export interface SchedulerStatus {
  */
 export type KeyStateId = `${KeyProvider}_${number}`;
 
+export type KeySlotClassification = 'available' | 'exhausted' | 'invalid';
+
+export type KeyTestStatus = 'ok' | 'invalid' | 'rate_limited' | 'error';
+
 export interface KeyState {
   id: KeyStateId;
   provider: KeyProvider;
@@ -340,6 +364,9 @@ export interface KeyState {
   exhaustedUntil: number | null;
   failCount: number;
   lastUsedAt: number | null;
+  keyStatus?: KeySlotClassification;
+  lastErrorCode?: number | null;
+  lastReason?: string | null;
 }
 
 export interface KeySlotStatus {
@@ -347,9 +374,46 @@ export interface KeySlotStatus {
   provider: KeyProvider;
   keyIndex: number;
   status: 'available' | 'cooldown';
+  keyStatus?: KeySlotClassification;
   exhaustedUntil: number | null;
   failCount: number;
   lastUsedAt: number | null;
+  lastErrorCode?: number | null;
+  lastReason?: string | null;
+}
+
+export interface KeyTestResultItem {
+  provider: KeyProvider;
+  providerLabel: string;
+  index: number;
+  status: KeyTestStatus;
+  httpCode: number | null;
+  latencyMs: number;
+  reason: string;
+  activeModel?: string | null;
+  modelOutdated?: boolean;
+}
+
+export interface KeyTestAllResponse {
+  testedAt: number;
+  results: KeyTestResultItem[];
+  poolStatus: KeyPoolStatusResponse;
+}
+
+export interface ModelRedetectItem {
+  provider: KeyProvider;
+  providerLabel: string;
+  previousModel: string | null;
+  activeModel: string | null;
+  switched: boolean;
+  status: 'ok' | 'unconfigured' | 'error';
+  message: string;
+}
+
+export interface RedetectModelsResponse {
+  detectedAt: number;
+  results: ModelRedetectItem[];
+  poolStatus: KeyPoolStatusResponse;
 }
 
 export interface ProviderPoolSummary {
@@ -360,6 +424,10 @@ export interface ProviderPoolSummary {
   availableCount: number;
   cooldownCount: number;
   slots: KeySlotStatus[];
+  activeModel?: string | null;
+  defaultModel?: string | null;
+  modelAutoSelected?: boolean;
+  modelUpdatedAt?: number | null;
 }
 
 export interface KeyPoolStatusResponse {
@@ -397,6 +465,7 @@ export interface ApiFailure {
     code: string;
     message: string;
     stage?: PipelineStage;
+    details?: string;
   };
 }
 

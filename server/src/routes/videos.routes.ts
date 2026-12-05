@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { VIDEO_STATUSES, type VideoStatus } from '../../../shared/src/index.js';
 import { videosRepo } from '../db/repositories/index.js';
+import { youtubeSyncService } from '../uploader/index.js';
 import { ValidationError } from '../utils/errors.js';
 
 export const videosRouter = Router();
@@ -133,9 +134,19 @@ videosRouter.patch('/:videoId', async (req, res, next) => {
 
 videosRouter.delete('/:videoId', async (req, res, next) => {
   try {
-    await videosRepo.remove(req.params.videoId);
-    res.json({ ok: true, data: { deleted: true } });
+    const deleteFromYouTube =
+      req.query.deleteFromYouTube === 'true' ||
+      req.query.deleteYouTube === 'true' ||
+      (req.body &&
+        typeof req.body === 'object' &&
+        Boolean((req.body as Record<string, unknown>).deleteFromYouTube));
+
+    const result = await youtubeSyncService.deleteVideo(req.params.videoId, {
+      deleteFromYouTube,
+    });
+    res.json({ ok: true, data: result });
   } catch (error) {
     next(error);
   }
 });
+

@@ -1,6 +1,7 @@
 import {
   FIRESTORE_COLLECTIONS,
   type KeyProvider,
+  type KeySlotClassification,
   type KeyState,
   type KeyStateId,
 } from '../../../../shared/src/index.js';
@@ -10,6 +11,13 @@ const COLLECTION = FIRESTORE_COLLECTIONS.KEY_STATE;
 
 export function buildKeyStateId(provider: KeyProvider, keyIndex: number): KeyStateId {
   return `${provider}_${keyIndex}`;
+}
+
+function parseKeyStatus(raw: unknown): KeySlotClassification | undefined {
+  if (raw === 'available' || raw === 'exhausted' || raw === 'invalid') {
+    return raw;
+  }
+  return undefined;
 }
 
 function mapKeyStateDoc(id: string, data: Record<string, unknown>): KeyState {
@@ -29,6 +37,9 @@ function mapKeyStateDoc(id: string, data: Record<string, unknown>): KeyState {
     exhaustedUntil: typeof data.exhaustedUntil === 'number' ? data.exhaustedUntil : null,
     failCount: typeof data.failCount === 'number' ? data.failCount : 0,
     lastUsedAt: typeof data.lastUsedAt === 'number' ? data.lastUsedAt : null,
+    keyStatus: parseKeyStatus(data.keyStatus),
+    lastErrorCode: typeof data.lastErrorCode === 'number' ? data.lastErrorCode : null,
+    lastReason: typeof data.lastReason === 'string' ? data.lastReason : null,
   };
 }
 
@@ -65,6 +76,9 @@ export const keyStateRepo = {
       exhaustedUntil: state.exhaustedUntil,
       failCount: state.failCount,
       lastUsedAt: state.lastUsedAt,
+      keyStatus: state.keyStatus ?? 'available',
+      lastErrorCode: state.lastErrorCode ?? null,
+      lastReason: state.lastReason ?? null,
     };
     await db.collection(COLLECTION).doc(id).set(safePayload, { merge: true });
     return { id, ...safePayload };

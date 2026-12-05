@@ -1,10 +1,40 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { videosRepo } from '../db/repositories/index.js';
 import { NotFoundError } from '../utils/errors.js';
 import { youtubeAuthService } from './youtubeAuthService.js';
+import { youtubeSyncService } from './youtubeSyncService.js';
 import { youtubeUploadService } from './youtubeUploadService.js';
 
 export const youtubeCallbackRouter = Router();
+
+youtubeCallbackRouter.get('/websub/callback', (req, res) => {
+  const challenge = req.query['hub.challenge'];
+  if (typeof challenge === 'string' && challenge) {
+    res.status(200).setHeader('Content-Type', 'text/plain').send(challenge);
+    return;
+  }
+  res.status(200).send('WebSub verification endpoint ready');
+});
+
+youtubeCallbackRouter.post(
+  '/websub/callback',
+  express.raw({ type: '*/*', limit: '2mb' }),
+  async (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || ''));
+    const sigHeader = (req.headers['x-hub-signature'] || req.headers['x-hub-signature-256']) as
+      | string
+      | undefined;
+
+    const result = await youtubeSyncService.handleWebSubCallback(rawBody, sigHeader);
+    if (!result.handled) {
+      res.status(403).send('Forbidden: invalid HMAC signature');
+      return;
+    }
+    res.status(200).send('OK');
+  }
+);
 
 youtubeCallbackRouter.get('/callback', async (req, res) => {
   const code = typeof req.query.code === 'string' ? req.query.code : '';
@@ -28,6 +58,9 @@ youtubeCallbackRouter.get('/callback', async (req, res) => {
 
   try {
     const result = await youtubeAuthService.handleCallback({ code, state, req });
+    if (result.channelId) {
+      void youtubeSyncService.subscribeWebSub(result.channelId, req).catch(() => undefined);
+    }
     const safeTitle = (result.channelTitle || 'YouTube Channel').replace(/[<>"'&]/g, '');
     res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html>
 <html><body>
@@ -55,6 +88,29 @@ youtubeCallbackRouter.get('/callback', async (req, res) => {
 });
 
 export const uploaderRouter = Router();
+
+uploaderRouter.post('/sync', async (req, res, next) => {
+  try {
+    const body = (req.body ?? {}) as { videoIds?: string[]; force?: boolean };
+    const result = await youtubeSyncService.syncYouTubeVideos({
+      force: Boolean(body.force),
+      trigger: 'on_demand',
+      videoIds: Array.isArray(body.videoIds) ? body.videoIds : undefined,
+    });
+    res.json({ ok: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+uploaderRouter.get('/sync/status', async (_req, res, next) => {
+  try {
+    const status = youtubeSyncService.getSyncStatus();
+    res.json({ ok: true, data: status });
+  } catch (error) {
+    next(error);
+  }
+});
 
 uploaderRouter.get('/status', async (req, res, next) => {
   try {

@@ -1,27 +1,31 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  FIRESTORE_COLLECTIONS,
   YOUTUBE_AUDIT_FORM_URL,
   YOUTUBE_AUDIT_RESTRICTED_WARNING,
   YOUTUBE_INVALID_GRANT_WARNING,
   type HealthResponse,
   type KeyPoolStatusResponse,
   type KeyProvider,
+  type KeyTestAllResponse,
   type YouTubeConnectionStatus,
+  type YouTubeSyncStatus,
 } from '../../shared/src/index.ts';
 import { ChannelsView } from './components/ChannelsView.tsx';
 import { InsightsView } from './components/InsightsView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
 import { SchedulesView } from './components/SchedulesView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
+import { SettingsView, type ThemePreference } from './components/SettingsView.tsx';
 import { Sidebar, type NavTab } from './components/Sidebar.tsx';
 import { SignInGate } from './components/SignInGate.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { VideosView } from './components/VideosView.tsx';
 import { useFirestoreData } from './hooks/useFirestoreData.ts';
 import { serverApi, type ApiError } from './lib/api.ts';
-import { auth, signInWithGoogle, signOutUser } from './lib/firebase.ts';
+import { auth, db, signInWithGoogle, signOutUser } from './lib/firebase.ts';
 
 type ClaimStatus = 'idle' | 'checking' | 'verified_notice' | 'verified' | 'denied' | 'error';
 
@@ -32,7 +36,8 @@ export default function App() {
   const [claimError, setClaimError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
-  const [darkMode, setDarkMode] = useState(() => {
+  const [themePreference, setThemePreference] = useState<ThemePreference>('system');
+  const [systemDark, setSystemDark] = useState(() => {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
@@ -45,11 +50,68 @@ export default function App() {
   const [keyPool, setKeyPool] = useState<KeyPoolStatusResponse | null>(null);
   const [keyPoolError, setKeyPoolError] = useState<string | null>(null);
   const [ytStatus, setYtStatus] = useState<YouTubeConnectionStatus | null>(null);
+  const [ytSyncStatusHttp, setYtSyncStatusHttp] = useState<YouTubeSyncStatus | null>(null);
+  const [syncingYouTube, setSyncingYouTube] = useState(false);
   const [serverRefreshing, setServerRefreshing] = useState(false);
 
+  // Follow live OS prefers-color-scheme changes
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-  }, [darkMode]);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
+
+  const resolvedTheme: 'light' | 'dark' =
+    themePreference === 'system' ? (systemDark ? 'dark' : 'light') : themePreference;
+
+  // Apply both .dark class and data-theme attribute to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', resolvedTheme === 'dark');
+    root.setAttribute('data-theme', resolvedTheme);
+  }, [resolvedTheme]);
+
+  // Load and stay synced with Firestore userSettings/{uid} after sign-in
+  useEffect(() => {
+    if (!user?.uid) {
+      setThemePreference('system');
+      return;
+    }
+    const settingsRef = doc(db, FIRESTORE_COLLECTIONS.USER_SETTINGS, user.uid);
+    const unsub = onSnapshot(
+      settingsRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data().themePreference;
+        if (raw === 'system' || raw === 'light' || raw === 'dark') {
+          setThemePreference(raw);
+        }
+      },
+      () => {
+        // Keep current preference if read isn't permitted yet
+      }
+    );
+    return unsub;
+  }, [user?.uid]);
+
+  const handleChangeThemePreference = useCallback(
+    (nextPref: ThemePreference) => {
+      setThemePreference(nextPref);
+      if (user?.uid) {
+        const settingsRef = doc(db, FIRESTORE_COLLECTIONS.USER_SETTINGS, user.uid);
+        void setDoc(
+          settingsRef,
+          { themePreference: nextPref, updatedAt: Date.now() },
+          { merge: true }
+        ).catch(() => {
+          // Best-effort persistence in Firestore
+        });
+      }
+    },
+    [user?.uid]
+  );
 
   const firestore = useFirestoreData(claimStatus === 'verified');
 
@@ -91,6 +153,7 @@ export default function App() {
         setClaimError(null);
         setKeyPool(null);
         setKeyPoolError(null);
+        setYtSyncStatusHttp(null);
         return;
       }
 
@@ -104,10 +167,11 @@ export default function App() {
     if (claimStatus !== 'verified') return;
     setServerRefreshing(true);
     try {
-      const [h, kp, yt] = await Promise.allSettled([
+      const [h, kp, yt, yts] = await Promise.allSettled([
         serverApi.getHealth(),
         serverApi.getKeyPoolStatus(),
         serverApi.getYouTubeStatus(),
+        serverApi.getYouTubeSyncStatus(),
       ]);
 
       if (h.status === 'fulfilled') {
@@ -130,6 +194,10 @@ export default function App() {
       if (yt.status === 'fulfilled') {
         setYtStatus(yt.value);
       }
+
+      if (yts.status === 'fulfilled') {
+        setYtSyncStatusHttp(yts.value);
+      }
     } finally {
       setServerRefreshing(false);
     }
@@ -141,6 +209,23 @@ export default function App() {
     }
   }, [claimStatus, refreshServerState]);
 
+  const handleSyncYouTube = useCallback(
+    async (force = false): Promise<YouTubeSyncStatus | null> => {
+      if (claimStatus !== 'verified') return null;
+      setSyncingYouTube(true);
+      try {
+        const res = await serverApi.syncYouTube({ force });
+        setYtSyncStatusHttp(res);
+        return res;
+      } catch {
+        return null;
+      } finally {
+        setSyncingYouTube(false);
+      }
+    },
+    [claimStatus]
+  );
+
   const handleResetSlot = useCallback(
     async (provider: KeyProvider, keyIndex: number) => {
       await serverApi.resetKeySlot(provider, keyIndex);
@@ -148,6 +233,30 @@ export default function App() {
     },
     [refreshServerState]
   );
+
+  const handleTestAllKeys = useCallback(async (): Promise<KeyTestAllResponse> => {
+    const report = await serverApi.testAllKeys();
+    setKeyPool(report.poolStatus);
+    setKeyPoolError(null);
+    return report;
+  }, []);
+
+  const handleResetAllCooldowns = useCallback(async () => {
+    const res = await serverApi.resetAllKeyCooldowns();
+    setKeyPool(res.poolStatus);
+    setKeyPoolError(null);
+  }, []);
+
+  const effectiveYtSyncStatus =
+    firestore.ytSyncState &&
+    (!ytSyncStatusHttp?.lastSyncAt ||
+      (firestore.ytSyncState.lastSyncAt ?? 0) >= (ytSyncStatusHttp.lastSyncAt ?? 0))
+      ? firestore.ytSyncState
+      : ytSyncStatusHttp ?? firestore.ytSyncState;
+
+  const activeVideosCount = firestore.videos.filter(
+    (v) => v.status !== 'deleted' && !v.deletedAt
+  ).length;
 
   if (!authReady) {
     return (
@@ -200,21 +309,21 @@ export default function App() {
           counts={{
             channels: firestore.channels.length,
             schedules: firestore.schedules.length,
-            videos: firestore.videos.length,
+            videos: activeVideosCount,
           }}
         />
 
-        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 sm:p-6 md:p-8 max-w-[1200px] w-full mx-auto space-y-6 pb-24 md:pb-8">
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:p-8 max-w-[1200px] w-full mx-auto space-y-6 pb-24 md:pb-8">
           {firestore.firestoreErrorDetails && (
-            <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-2xl flex items-start justify-between gap-4 text-xs text-red-900 dark:text-red-300">
+            <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-2xl flex items-start justify-between gap-4 text-xs text-red-900 dark:text-red-300 min-w-0 max-w-full overflow-hidden">
               <div className="flex items-start gap-2.5 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                 <div className="space-y-1 min-w-0">
-                  <div className="font-semibold">
+                  <div className="font-semibold [overflow-wrap:anywhere]">
                     Firestore error ({firestore.firestoreErrorDetails.code}):{' '}
                     <span className="font-normal">{firestore.firestoreErrorDetails.message}</span>
                   </div>
-                  <div className="text-red-700 dark:text-red-400">
+                  <div className="text-red-700 dark:text-red-400 [overflow-wrap:anywhere]">
                     Hint: {firestore.firestoreErrorDetails.hint}
                   </div>
                 </div>
@@ -222,7 +331,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={firestore.clearError}
-                className="p-1 text-red-700 hover:text-red-950 rounded shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                className="p-1 text-red-700 dark:text-red-300 hover:text-red-950 dark:hover:text-white rounded shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
                 aria-label="Dismiss error"
               >
                 <X className="w-3.5 h-3.5" />
@@ -255,8 +364,10 @@ export default function App() {
             ytStatus?.auditStatus === 'restricted' ||
             firestore.videos.some(
               (v) =>
-                v.destinations?.youtube?.status === 'restricted' ||
-                Boolean(v.publishRestrictionWarning?.includes('audit'))
+                v.status !== 'deleted' &&
+                !v.deletedAt &&
+                (v.destinations?.youtube?.status === 'restricted' ||
+                  Boolean(v.publishRestrictionWarning?.includes('audit')))
             )) && (
             <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-300">
               <div className="flex items-center gap-2.5">
@@ -271,7 +382,7 @@ export default function App() {
                 href={YOUTUBE_AUDIT_FORM_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-amber-950 dark:text-amber-200 bg-amber-100 dark:bg-amber-900 border border-amber-300 dark:border-amber-700 rounded-xl hover:bg-amber-200 transition-colors shrink-0 min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-amber-950 dark:text-amber-200 bg-amber-100 dark:bg-amber-900 border border-amber-300 dark:border-amber-700 rounded-xl hover:bg-amber-200 dark:hover:bg-amber-800 transition-colors shrink-0 min-h-[44px]"
               >
                 <span>Open YouTube Audit Form</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -288,6 +399,9 @@ export default function App() {
               healthError={healthError}
               keyPool={keyPool}
               connectionOk={firestore.connectionOk}
+              ytSyncStatus={effectiveYtSyncStatus}
+              onSyncYouTube={() => void handleSyncYouTube(true)}
+              syncingYouTube={syncingYouTube}
               onNavigate={setActiveTab}
               userEmail={user.email}
               onOpenCreateChannel={() => {
@@ -315,6 +429,7 @@ export default function App() {
               modalOpen={channelModalOpen}
               onOpenModal={() => setChannelModalOpen(true)}
               onCloseModal={() => setChannelModalOpen(false)}
+              onNavigateToKeys={() => setActiveTab('settings')}
             />
           )}
 
@@ -342,12 +457,15 @@ export default function App() {
               videos={firestore.videos}
               channels={firestore.channels}
               loading={firestore.loading}
-              onCreate={firestore.createVideo}
               onUpdate={firestore.updateVideo}
               onDelete={firestore.deleteVideo}
+              ytSyncStatus={effectiveYtSyncStatus}
+              onSyncYouTube={handleSyncYouTube}
+              syncingYouTube={syncingYouTube}
               modalOpen={videoModalOpen}
               onOpenModal={() => setVideoModalOpen(true)}
               onCloseModal={() => setVideoModalOpen(false)}
+              onNavigateToKeys={() => setActiveTab('settings')}
             />
           )}
 
@@ -355,29 +473,16 @@ export default function App() {
             <InsightsView channels={firestore.channels} />
           )}
 
-          {activeTab === 'settings' && (
+          {(activeTab === 'settings' || activeTab === 'keypool') && (
             <SettingsView
-              darkMode={darkMode}
-              onToggleDarkMode={setDarkMode}
+              themePreference={themePreference}
+              resolvedTheme={resolvedTheme}
+              onChangeThemePreference={handleChangeThemePreference}
               keyPool={keyPool}
               keyPoolError={keyPoolError}
               onResetSlot={handleResetSlot}
-              ytStatus={ytStatus}
-              onRefreshServer={() => void refreshServerState()}
-              serverRefreshing={serverRefreshing}
-              userEmail={user.email}
-              ownerStatus="Owner verified"
-              connectionOk={firestore.connectionOk}
-            />
-          )}
-
-          {activeTab === 'keypool' && (
-            <SettingsView
-              darkMode={darkMode}
-              onToggleDarkMode={setDarkMode}
-              keyPool={keyPool}
-              keyPoolError={keyPoolError}
-              onResetSlot={handleResetSlot}
+              onTestAllKeys={handleTestAllKeys}
+              onResetAllCooldowns={handleResetAllCooldowns}
               ytStatus={ytStatus}
               onRefreshServer={() => void refreshServerState()}
               serverRefreshing={serverRefreshing}

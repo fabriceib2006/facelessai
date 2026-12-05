@@ -16,14 +16,26 @@ export interface ServerEnvConfig {
   keyPool: Record<KeyProvider, string[]>;
 }
 
-function parseCommaSeparatedKeys(raw: string | undefined): string[] {
+export function parseCommaSeparatedKeys(raw: string | undefined): string[] {
   if (!raw) {
     return [];
   }
   return raw
     .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0 && entry !== 'key1' && entry !== 'key2');
+    .map((entry) =>
+      entry
+        .replace(/[\r\n]+/g, '')
+        .trim()
+        .replace(/^['"\s]+|['"\s]+$/g, '')
+        .trim()
+    )
+    .filter(
+      (entry) =>
+        entry.length > 0 &&
+        entry !== 'key1' &&
+        entry !== 'key2' &&
+        entry !== 'MY_GEMINI_API_KEY'
+    );
 }
 
 export function loadServerEnv(): ServerEnvConfig {
@@ -42,16 +54,11 @@ export function loadServerEnv(): ServerEnvConfig {
     keyPool[provider] = parseCommaSeparatedKeys(process.env[envVar]);
   }
 
-  // Also accept AI Studio's injected GEMINI_API_KEY as a Gemini key, in addition to the optional GEMINI_KEYS
-  const injectedGemini = process.env.GEMINI_API_KEY?.trim();
-  if (
-    injectedGemini &&
-    injectedGemini !== 'MY_GEMINI_API_KEY' &&
-    injectedGemini !== 'key1' &&
-    injectedGemini !== 'key2' &&
-    !keyPool.gemini.includes(injectedGemini)
-  ) {
-    keyPool.gemini.push(injectedGemini);
+  // Also accept AI Studio's injected GEMINI_API_KEY as a Gemini key, in addition to GEMINI_KEYS
+  for (const extraGeminiKey of parseCommaSeparatedKeys(process.env.GEMINI_API_KEY)) {
+    if (!keyPool.gemini.includes(extraGeminiKey)) {
+      keyPool.gemini.push(extraGeminiKey);
+    }
   }
 
   const youtubeClientId = process.env.YOUTUBE_CLIENT_ID?.trim() || null;

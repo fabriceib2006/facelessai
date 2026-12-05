@@ -29,7 +29,9 @@ import {
   type VideoFormat,
   type VideoStatus,
   type VideoVisibility,
+  type YouTubeSyncStatus,
 } from '../../../shared/src/index.ts';
+import { serverApi } from '../lib/api.ts';
 import {
   db,
   parseFirestoreError,
@@ -52,6 +54,7 @@ export interface UseFirestoreDataResult {
   channels: Channel[];
   schedules: Schedule[];
   videos: Video[];
+  ytSyncState: YouTubeSyncStatus | null;
   clearError: () => void;
   createChannel: (input: CreateChannelInput) => Promise<void>;
   updateChannel: (id: string, input: UpdateChannelInput) => Promise<void>;
@@ -61,7 +64,7 @@ export interface UseFirestoreDataResult {
   deleteSchedule: (id: string) => Promise<void>;
   createVideo: (input: CreateVideoInput) => Promise<void>;
   updateVideo: (id: string, input: UpdateVideoInput) => Promise<void>;
-  deleteVideo: (id: string) => Promise<void>;
+  deleteVideo: (id: string, options?: { deleteFromYouTube?: boolean }) => Promise<void>;
 }
 
 export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
@@ -73,6 +76,7 @@ export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [videos, setVideos] = useState<Video[]>([]);
+  const [ytSyncState, setYtSyncState] = useState<YouTubeSyncStatus | null>(null);
   const [loadedFlags, setLoadedFlags] = useState({
     channels: false,
     schedules: false,
@@ -283,6 +287,11 @@ export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
                 data.destinations && typeof data.destinations === 'object'
                   ? (data.destinations as Record<string, DestinationResult>)
                   : undefined,
+              deletedAt: typeof data.deletedAt === 'number' ? data.deletedAt : null,
+              deletedFrom:
+                data.deletedFrom === 'app' || data.deletedFrom === 'youtube'
+                  ? data.deletedFrom
+                  : null,
             };
           })
         );
@@ -298,10 +307,36 @@ export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
       }
     );
 
+    const syncDocRef = doc(db, FIRESTORE_COLLECTIONS.YOUTUBE_SYNC_STATE, 'status');
+    const unsubSync = onSnapshot(
+      syncDocRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        setYtSyncState({
+          lastSyncAt: typeof d.lastSyncAt === 'number' ? d.lastSyncAt : null,
+          syncMode:
+            d.syncMode === 'instant + 2 min polling' ? 'instant + 2 min polling' : 'polling only',
+          instantSyncActive: Boolean(d.instantSyncActive),
+          instantSyncReason: typeof d.instantSyncReason === 'string' ? d.instantSyncReason : null,
+          quotaPaused: Boolean(d.quotaPaused),
+          quotaWarning: typeof d.quotaWarning === 'string' ? d.quotaWarning : null,
+          checked: typeof d.checked === 'number' ? d.checked : undefined,
+          deleted: typeof d.deleted === 'number' ? d.deleted : undefined,
+          updated: typeof d.updated === 'number' ? d.updated : undefined,
+          skipped: typeof d.skipped === 'string' ? d.skipped : null,
+        });
+      },
+      () => {
+        // Fallback to HTTP endpoint if doc doesn't exist or isn't readable yet
+      }
+    );
+
     return () => {
       unsubChannels();
       unsubSchedules();
       unsubVideos();
+      unsubSync();
     };
   }, [enabled]);
 
@@ -416,16 +451,12 @@ export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
     }
   }, []);
 
-  const deleteVideo = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, FIRESTORE_COLLECTIONS.VIDEOS, id));
-    } catch (err) {
-      const details = parseFirestoreError(err);
-      setFirestoreError(details.raw);
-      setFirestoreErrorDetails(details);
-      throw err;
-    }
-  }, []);
+  const deleteVideo = useCallback(
+    async (id: string, options?: { deleteFromYouTube?: boolean }) => {
+      await serverApi.deleteVideo(id, options);
+    },
+    []
+  );
 
   const loading = enabled
     ? !(loadedFlags.channels && loadedFlags.schedules && loadedFlags.videos)
@@ -439,6 +470,7 @@ export function useFirestoreData(enabled: boolean): UseFirestoreDataResult {
     channels,
     schedules,
     videos,
+    ytSyncState,
     clearError,
     createChannel,
     updateChannel,

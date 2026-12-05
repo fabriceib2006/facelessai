@@ -33,17 +33,16 @@ export function SignInGate({
     }
   };
 
-  // State: Owner Verified (brief confirmation before dashboard loads)
   if (status === 'verified') {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 text-slate-900">
-        <div className="w-full max-w-sm bg-white border border-emerald-200 rounded-2xl shadow-sm p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-2xl shadow-sm p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-emerald-800">Owner verified</h2>
-            <p className="text-xs text-slate-500 truncate">
+            <h2 className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Owner verified</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
               {signedInEmail ? `Loading control plane for ${signedInEmail}...` : 'Loading dashboard...'}
             </p>
           </div>
@@ -52,22 +51,22 @@ export function SignInGate({
     );
   }
 
-  // State: Access Denied (403 from POST /api/auth/claim)
   if (status === 'denied') {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 text-slate-900">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-8 text-center space-y-6">
-          <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-8 text-center space-y-6">
+          <div className="w-12 h-12 rounded-full bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
 
           <div className="space-y-2">
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
               Access denied: this system already has an owner
             </h1>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Signed in as <strong className="font-mono text-slate-700">{signedInEmail}</strong>.
-              Firestore rules and the control plane restrict access exclusively to the system owner stored in <code className="font-mono text-slate-700">config/admin</code>.
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Signed in as <strong className="font-mono text-slate-800 dark:text-slate-200">{signedInEmail}</strong>.
+              Firestore rules and the control plane restrict access exclusively to the system owner stored in{' '}
+              <code className="font-mono text-slate-800 dark:text-slate-200">config/admin</code>.
             </p>
           </div>
 
@@ -75,7 +74,7 @@ export function SignInGate({
             <button
               type="button"
               onClick={() => void signOutUser()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors"
             >
               <LogOut className="w-4 h-4" />
               <span>Sign out</span>
@@ -86,15 +85,14 @@ export function SignInGate({
     );
   }
 
-  // State: Checking owner status
   if (status === 'checking') {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 text-slate-900">
-        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-sm p-8 text-center space-y-4">
-          <div className="w-10 h-10 border-2 border-slate-900 border-t-transparent rounded-full animate-spin mx-auto" />
+      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-8 text-center space-y-4">
+          <div className="w-10 h-10 border-2 border-slate-900 dark:border-slate-100 border-t-transparent rounded-full animate-spin mx-auto" />
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-slate-900">Verifying ownership...</h2>
-            <p className="text-xs text-slate-500 truncate">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Verifying ownership...</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
               {signedInEmail ? `Checking ${signedInEmail}` : 'Validating authentication token'}
             </p>
           </div>
@@ -103,20 +101,19 @@ export function SignInGate({
     );
   }
 
-  // State: Claim / Verification error
   if (status === 'error') {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 text-slate-900">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-8 text-center space-y-6">
-          <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+      <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-8 text-center space-y-6">
+          <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6" />
           </div>
 
           <div className="space-y-2">
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
               Ownership Verification Failed
             </h1>
-            <p className="text-xs text-slate-500 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {errorMessage || 'Could not verify system owner credentials.'}
             </p>
           </div>
@@ -125,14 +122,14 @@ export function SignInGate({
             <button
               type="button"
               onClick={onRetry}
-              className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors"
+              className="px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 rounded-xl transition-colors"
             >
               Retry
             </button>
             <button
               type="button"
               onClick={() => void signOutUser()}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+              className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors"
             >
               Sign out
             </button>
@@ -142,25 +139,24 @@ export function SignInGate({
     );
   }
 
-  // Default: Not Signed In — Full Screen Sign In Page
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 text-slate-900">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-8 space-y-6">
+    <div className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-8 space-y-6">
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-xs font-medium text-slate-600 mb-2">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Owner Protected Control Plane</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             FacelessAI
           </h1>
-          <p className="text-xs text-slate-500 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             Automated faceless YouTube video pipeline. Sign in with your Google account to access channel management, video schedules, and planner.
           </p>
         </div>
 
         {authError && (
-          <div className="p-3.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          <div className="p-3.5 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl">
             {authError}
           </div>
         )}
@@ -170,7 +166,7 @@ export function SignInGate({
             type="button"
             onClick={() => void handleSignIn()}
             disabled={signingIn}
-            className="w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:border-slate-400 rounded-xl shadow-sm transition-colors disabled:opacity-50"
+            className="w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-400 dark:hover:border-slate-600 rounded-xl shadow-sm transition-colors disabled:opacity-50"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
               <path
@@ -194,8 +190,8 @@ export function SignInGate({
           </button>
         </div>
 
-        <div className="pt-2 border-t border-slate-100 text-center">
-          <div className="text-[11px] text-slate-400 font-mono">
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
             Firebase Project: proven-impact-377209 (default database)
           </div>
         </div>

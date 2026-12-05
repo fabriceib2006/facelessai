@@ -39,6 +39,7 @@ interface ChannelsViewProps {
   modalOpen: boolean;
   onOpenModal: () => void;
   onCloseModal: () => void;
+  onNavigateToKeys?: () => void;
 }
 
 const EMPTY_FORM: CreateChannelInput = {
@@ -82,6 +83,7 @@ export function ChannelsView({
   modalOpen,
   onOpenModal,
   onCloseModal,
+  onNavigateToKeys,
 }: ChannelsViewProps) {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Channel | null>(null);
@@ -408,7 +410,7 @@ export function ChannelsView({
                       <td className="py-3.5 px-6 text-slate-600 dark:text-slate-300">
                         <span>{channel.niche}</span>
                         <span className="mx-1.5 text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                        <span className="font-mono text-xs uppercase text-slate-500">
+                        <span className="font-mono text-xs uppercase text-slate-500 dark:text-slate-400">
                           {channel.language}
                         </span>
                       </td>
@@ -418,7 +420,7 @@ export function ChannelsView({
                             ? 'Short 9:16'
                             : `Long ${channel.aspectRatio ?? '16:9'}`}
                         </span>
-                        <span className="text-slate-400 mr-1.5">
+                        <span className="text-slate-500 dark:text-slate-400 mr-1.5">
                           · {channel.visibility ?? DEFAULT_CHANNEL_VISIBILITY}
                         </span>
                       </td>
@@ -426,7 +428,7 @@ export function ChannelsView({
                         <div className="flex items-center gap-1.5">
                           <span>{channel.voiceId || defaultVoiceId}</span>
                           {!voiceOk && (
-                            <span title="Voice language mismatch warning" className="text-amber-600">
+                            <span title="Voice language mismatch warning" className="text-amber-600 dark:text-amber-400">
                               <AlertTriangle className="w-3.5 h-3.5" />
                             </span>
                           )}
@@ -592,8 +594,21 @@ export function ChannelsView({
                 </div>
 
                 {suggestStyleError && (
-                  <div className="p-3 text-xs text-red-700 bg-red-50 rounded-xl">
-                    {suggestStyleError}
+                  <div className="p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words">{suggestStyleError}</span>
+                    {onNavigateToKeys && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditing(null);
+                          onCloseModal();
+                          onNavigateToKeys();
+                        }}
+                        className="px-2.5 py-1 text-xs font-semibold text-red-800 dark:text-red-200 bg-red-100 dark:bg-red-900/60 hover:bg-red-200 dark:hover:bg-red-900 rounded-lg shrink-0"
+                      >
+                        Test keys
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -649,12 +664,12 @@ export function ChannelsView({
                         disabled={previewingVoice}
                         onClick={() => void handlePreviewVoice(currentVoiceId)}
                         aria-label="Preview voice"
-                        className="px-3 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-xl transition-colors shrink-0"
+                        className="px-3 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors shrink-0"
                       >
                         <Volume2 className="w-4 h-4" />
                       </button>
                     </div>
-                    {previewError && <div className="mt-1 text-xs text-red-600">{previewError}</div>}
+                    {previewError && <div className="mt-1 text-xs text-red-600 dark:text-red-400">{previewError}</div>}
                   </div>
                 </div>
 
@@ -780,14 +795,14 @@ export function ChannelsView({
                     setEditing(null);
                     onCloseModal();
                   }}
-                  className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50"
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-50 shadow-xs"
+                  className="px-5 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-xl hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-50 shadow-xs"
                 >
                   {submitting ? 'Saving...' : editing ? 'Save Changes' : 'Create Channel'}
                 </button>

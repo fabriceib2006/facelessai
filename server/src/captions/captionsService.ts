@@ -8,7 +8,7 @@ import {
   type Video,
 } from '../../../shared/src/index.js';
 import { channelsRepo, videosRepo } from '../db/repositories/index.js';
-import { keyPoolManager } from '../keypool/index.js';
+import { classifyProviderHttpError, keyPoolManager } from '../keypool/index.js';
 import type { KeyPoolManager } from '../keypool/keyPoolManager.js';
 import {
   AllKeysExhaustedError,
@@ -17,7 +17,7 @@ import {
   NotFoundError,
   PipelineStageError,
 } from '../utils/errors.js';
-import { fetchWithRetry, isKeyRotationError } from '../utils/http.js';
+import { fetchWithRetry } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { ensureVideoWorkspace, fileExistsNonEmpty } from '../utils/workspace.js';
 import { alignScriptWithDeepgramWords } from './aligner.js';
@@ -68,7 +68,7 @@ export async function transcribeAudioWithDeepgram(
       acquired = await pool.getKey('deepgram');
     } catch (err) {
       if (err instanceof KeyPoolExhaustedError) {
-        throw new AllKeysExhaustedError('All Deepgram API keys are currently in cooldown.');
+        throw new AllKeysExhaustedError(await pool.buildDiagnosticSummary(['deepgram']));
       }
       throw err;
     }
@@ -104,7 +104,7 @@ export async function transcribeAudioWithDeepgram(
       if (res.ok) {
         const json = (await res.json()) as DeepgramListenResponse;
         const rawWords = json.results?.channels?.[0]?.alternatives?.[0]?.words ?? [];
-        await pool.reportSuccess('deepgram', acquired.keyIndex);
+        await pool.markSuccess('deepgram', acquired.keyIndex);
 
         return rawWords
           .filter((w) => typeof w.word === 'string' && typeof w.start === 'number' && typeof w.end === 'number')
@@ -118,8 +118,16 @@ export async function transcribeAudioWithDeepgram(
 
       const body = await res.text();
       lastError = `Deepgram STT error (${res.status}): ${body.slice(0, 240)}`;
-      if (isKeyRotationError(res.status, body)) {
-        await pool.reportFailure('deepgram', acquired.keyIndex);
+      const classified = classifyProviderHttpError(res.status, body);
+      if (classified.category === 'rate_limit') {
+        await pool.markExhausted('deepgram', acquired.keyIndex, classified.cooldownMs, {
+          httpStatus: res.status,
+          reason: classified.reason,
+        });
+        continue;
+      }
+      if (classified.category === 'auth_invalid') {
+        await pool.markInvalid('deepgram', acquired.keyIndex, res.status, classified.reason);
         continue;
       }
 
@@ -127,13 +135,12 @@ export async function transcribeAudioWithDeepgram(
     } catch (err) {
       if (err instanceof PipelineStageError) throw err;
       lastError = err instanceof Error ? err.message : String(err);
-      await pool.reportFailure('deepgram', acquired.keyIndex);
+      throw new PipelineStageError('captions', lastError, 502);
     }
   }
 
-  throw new AllKeysExhaustedError(
-    `All Deepgram API keys failed during STT transcription. Last error: ${lastError}`
-  );
+  const diagnostic = await pool.buildDiagnosticSummary(['deepgram']);
+  throw new AllKeysExhaustedError(`${diagnostic} (${lastError})`);
 }
 
 export const captionsService = {

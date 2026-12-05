@@ -6,4 +6,7 @@ export const schedulerConfig = {
   lookaheadHours: 36,
   lookbackHours: 2,
   workspaceCleanupMaxAgeHours: 48,
+  youtubeSyncPollMinutes: 2,
+  youtubeSyncMinIntervalSeconds: 30,
 };
+

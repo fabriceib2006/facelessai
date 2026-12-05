@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *, [data-theme=dark], [data-theme=dark] *));
+
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
@@ -7,11 +9,27 @@
 }
 
 @layer base {
+  :root,
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root.dark,
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
     transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  :root.dark body,
+  :root[data-theme="dark"] body {
+    background-color: #020617;
+    color: #f8fafc;
   }
 
   h1, h2, h3, h4, h5, h6 {

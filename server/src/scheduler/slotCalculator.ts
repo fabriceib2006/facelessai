@@ -88,7 +88,7 @@ export function computeUpcomingSlots(params: {
   const nowMs = params.nowMs ?? Date.now();
   const videosBySlotKey = new Map<string, Video>();
   for (const v of params.videos) {
-    if (v.slotKey) {
+    if (v.slotKey && v.status !== 'deleted' && !v.deletedAt) {
       videosBySlotKey.set(v.slotKey, v);
     }
   }

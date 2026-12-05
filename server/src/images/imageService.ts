@@ -8,29 +8,23 @@ import {
   type Video,
 } from '../../../shared/src/index.js';
 import { channelsRepo, videosRepo } from '../db/repositories/index.js';
-import { keyPoolManager } from '../keypool/index.js';
+import {
+  classifyProviderHttpError,
+  getEffectiveModel,
+  isExplicitEnvModelConfigured,
+  keyPoolManager,
+  saveWorkingModel,
+} from '../keypool/index.js';
 import type { KeyPoolManager } from '../keypool/keyPoolManager.js';
+import { discoverNvidiaImageModels } from '../planner/modelResolver.js';
 import { ConfigurationError, KeyPoolExhaustedError, NotFoundError, PipelineStageError } from '../utils/errors.js';
 import { runFfmpeg } from '../utils/ffmpeg.js';
-import { fetchWithRetry, isKeyRotationError } from '../utils/http.js';
+import { fetchWithRetry } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { ensureVideoWorkspace, fileExistsNonEmpty } from '../utils/workspace.js';
 import { buildSceneImagePrompt, getTargetDimensions, imagesConfig } from './config.js';
 
 const logger = createLogger('image-service');
-
-let cachedWorkingNvidiaImageModel: string | null = null;
-
-function isModelNotFound(status: number, bodyText: string): boolean {
-  if (status === 404) return true;
-  const lower = bodyText.toLowerCase();
-  return (
-    lower.includes('model not found') ||
-    lower.includes('does not exist') ||
-    lower.includes('unknown model') ||
-    lower.includes('not supported')
-  );
-}
 
 function modelSupportsNegativePrompt(model: string): boolean {
   const lower = model.toLowerCase();
@@ -183,11 +177,10 @@ export async function generateImageWithFallbacks(params: {
   const nvidiaCount = pool.getConfiguredCounts().nvidia_images;
   if (nvidiaCount > 0) {
     const triedKeys = new Set<number>();
+    const effectiveImg = await getEffectiveModel('nvidia_images');
+    const initialImageModel = effectiveImg.model;
     const candidateModels = Array.from(
-      new Set([
-        cachedWorkingNvidiaImageModel || imagesConfig.nvidiaDefaultModel,
-        ...imagesConfig.preferredNvidiaModels,
-      ])
+      new Set([initialImageModel, ...imagesConfig.preferredNvidiaModels])
     );
 
     while (triedKeys.size < nvidiaCount) {
@@ -205,8 +198,15 @@ export async function generateImageWithFallbacks(params: {
       triedKeys.add(acquired.keyIndex);
 
       let rotateKey = false;
+      const triedModels = new Set<string>();
+      const queue = [...candidateModels];
+      let discoveredExtra = false;
 
-      for (const model of candidateModels) {
+      for (let i = 0; i < queue.length; i += 1) {
+        const model = queue[i];
+        if (triedModels.has(model.toLowerCase())) continue;
+        triedModels.add(model.toLowerCase());
+
         const endpoint = `${imagesConfig.nvidiaImageBaseUrl.replace(/\/$/, '')}/${model}`;
         const body: Record<string, unknown> = {
           prompt: params.prompt,
@@ -236,31 +236,22 @@ export async function generateImageWithFallbacks(params: {
               provider: 'nvidia_images',
               keyIndex: acquired.keyIndex,
               timeoutMs: imagesConfig.timeoutMs,
-              maxRetries: 3,
+              maxRetries: i === 0 ? 3 : 1,
             }
           );
 
           const rawText = await res.text();
-          if (isKeyRotationError(res.status, rawText)) {
-            await pool.reportFailure('nvidia_images', acquired.keyIndex);
-            rotateKey = true;
-            break;
-          }
-
-          if (isModelNotFound(res.status, rawText)) {
-            logger.warn('NVIDIA image model not found; trying next preferred model', {
-              model,
-              status: res.status,
-            });
-            continue;
-          }
-
           if (res.ok) {
             const json = JSON.parse(rawText) as unknown;
             const b64 = extractBase64Image(json);
             if (b64) {
-              cachedWorkingNvidiaImageModel = model;
-              await pool.reportSuccess('nvidia_images', acquired.keyIndex);
+              if (!effectiveImg.cachedRecord || model !== initialImageModel) {
+                await saveWorkingModel('nvidia_images', model, {
+                  autoSelected: model !== imagesConfig.nvidiaDefaultModel,
+                  previousModel: initialImageModel,
+                });
+              }
+              await pool.markSuccess('nvidia_images', acquired.keyIndex);
               return {
                 buffer: Buffer.from(b64, 'base64'),
                 providerUsed: `nvidia_images:${model}`,
@@ -269,16 +260,57 @@ export async function generateImageWithFallbacks(params: {
             }
           }
 
-          logger.warn('NVIDIA image endpoint returned non-OK response', {
+          const classified = classifyProviderHttpError(res.status, rawText);
+          if (classified.category === 'rate_limit') {
+            await pool.markExhausted('nvidia_images', acquired.keyIndex, classified.cooldownMs, {
+              httpStatus: res.status,
+              reason: classified.reason,
+            });
+            rotateKey = true;
+            break;
+          }
+
+          if (classified.category === 'auth_invalid') {
+            await pool.markInvalid('nvidia_images', acquired.keyIndex, res.status, classified.reason);
+            rotateKey = true;
+            break;
+          }
+
+          if (classified.category === 'model_not_found') {
+            const explicitImgEnv = isExplicitEnvModelConfigured('nvidia_images');
+            if (explicitImgEnv && explicitImgEnv === model) {
+              logger.warn(
+                'Configured NVIDIA_IMAGE_MODEL failed with model error; falling back to automatic discovery',
+                { configuredModel: explicitImgEnv, status: res.status }
+              );
+            } else {
+              logger.warn('NVIDIA image model unavailable; trying fallback image models (key state untouched)', {
+                model,
+                status: res.status,
+              });
+            }
+            if (!discoveredExtra) {
+              discoveredExtra = true;
+              const extraModels = await discoverNvidiaImageModels(acquired.key);
+              for (const em of extraModels) {
+                if (!triedModels.has(em.toLowerCase()) && !queue.includes(em)) {
+                  queue.push(em);
+                }
+              }
+            }
+            continue;
+          }
+
+          logger.warn('NVIDIA image endpoint returned non-OK response (key state untouched)', {
             model,
             status: res.status,
+            category: classified.category,
           });
         } catch (err) {
-          logger.warn('NVIDIA image fetch failed', {
+          logger.warn('NVIDIA image fetch failed (key state untouched)', {
             model,
             error: err instanceof Error ? err.message : String(err),
           });
-          await pool.reportFailure('nvidia_images', acquired.keyIndex);
           rotateKey = true;
           break;
         }
@@ -343,16 +375,11 @@ export async function generateImageWithFallbacks(params: {
         );
 
         const rawText = await res.text();
-        if (isKeyRotationError(res.status, rawText)) {
-          await pool.reportFailure('gemini', acquired.keyIndex);
-          continue;
-        }
-
         if (res.ok) {
           const json = JSON.parse(rawText) as unknown;
           const b64 = extractBase64Image(json);
           if (b64) {
-            await pool.reportSuccess('gemini', acquired.keyIndex);
+            await pool.markSuccess('gemini', acquired.keyIndex);
             return {
               buffer: Buffer.from(b64, 'base64'),
               providerUsed: `gemini:${model}`,
@@ -360,11 +387,23 @@ export async function generateImageWithFallbacks(params: {
             };
           }
         }
+
+        const classified = classifyProviderHttpError(res.status, rawText);
+        if (classified.category === 'rate_limit') {
+          await pool.markExhausted('gemini', acquired.keyIndex, classified.cooldownMs, {
+            httpStatus: res.status,
+            reason: classified.reason,
+          });
+          continue;
+        }
+        if (classified.category === 'auth_invalid') {
+          await pool.markInvalid('gemini', acquired.keyIndex, res.status, classified.reason);
+          continue;
+        }
       } catch (err) {
-        logger.warn('Gemini image generation fallback failed', {
+        logger.warn('Gemini image generation fallback failed (key state untouched)', {
           error: err instanceof Error ? err.message : String(err),
         });
-        await pool.reportFailure('gemini', acquired.keyIndex);
       }
     }
   }

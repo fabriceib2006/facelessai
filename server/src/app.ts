@@ -5,6 +5,7 @@ import { authRouter } from './routes/auth.routes.js';
 import { channelsRouter } from './routes/channels.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { keypoolRouter } from './routes/keypool.routes.js';
+import { keysRouter } from './routes/keys.routes.js';
 import { schedulesRouter } from './routes/schedules.routes.js';
 import { videosRouter } from './routes/videos.routes.js';
 import { plannerRouter } from './planner/index.js';
@@ -71,6 +72,7 @@ export function createApiApp(): Express {
 
   // All application API routes require owner authentication
   app.use('/api/keypool', requireOwnerAuth, keypoolRouter);
+  app.use('/api/keys', requireOwnerAuth, keysRouter);
   app.use('/api/channels', requireOwnerAuth, channelsRouter);
   app.use('/api/schedules', requireOwnerAuth, schedulesRouter);
   app.use('/api/videos', requireOwnerAuth, videosRouter);

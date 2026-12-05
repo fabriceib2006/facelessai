@@ -3,6 +3,7 @@ import {
   PROVIDER_META,
   type KeyPoolStatusResponse,
   type KeyProvider,
+  type KeySlotClassification,
   type KeySlotStatus,
   type KeyState,
   type ProviderPoolSummary,
@@ -12,9 +13,24 @@ import { isFirebaseAdminReady } from '../db/firebase.js';
 import { buildKeyStateId, keyStateRepo } from '../db/repositories/index.js';
 import { ConfigurationError, KeyPoolExhaustedError, ValidationError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
+import { INVALID_KEY_COOLDOWN_MS } from './classifier.js';
+import { getAllModelSummaries } from './modelCache.js';
 import type { AcquiredKey, KeyPoolManagerOptions } from './types.js';
 
 const logger = createLogger('keypool');
+
+const SHORT_PROVIDER_LABEL: Record<KeyProvider, string> = {
+  nvidia_scenes: 'NVIDIA',
+  nvidia_images: 'NVIDIA Images',
+  gemini: 'Gemini',
+  deepgram: 'Deepgram',
+};
+
+function formatUtcCooldownTime(timestampMs: number): string {
+  const iso = new Date(timestampMs).toISOString();
+  const hhmm = iso.slice(11, 16);
+  return `${hhmm} UTC`;
+}
 
 export class KeyPoolManager {
   private readonly keysByProvider: Record<KeyProvider, string[]>;
@@ -63,6 +79,9 @@ export class KeyPoolManager {
         exhaustedUntil: null,
         failCount: 0,
         lastUsedAt: null,
+        keyStatus: 'available',
+        lastErrorCode: null,
+        lastReason: null,
       }
     );
   }
@@ -95,12 +114,18 @@ export class KeyPoolManager {
 
   private async writeState(state: Omit<KeyState, 'id'>): Promise<KeyState> {
     const id = buildKeyStateId(state.provider, state.keyIndex);
-    const fullState: KeyState = { id, ...state };
+    const fullState: KeyState = {
+      id,
+      ...state,
+      keyStatus: state.keyStatus ?? 'available',
+      lastErrorCode: state.lastErrorCode ?? null,
+      lastReason: state.lastReason ?? null,
+    };
     this.memoryState.set(id, fullState);
 
     if (isFirebaseAdminReady()) {
       try {
-        return await keyStateRepo.upsert(state);
+        return await keyStateRepo.upsert(fullState);
       } catch (error) {
         logger.warn('Failed persisting keyState to Firestore; kept in memory', {
           id,
@@ -109,6 +134,13 @@ export class KeyPoolManager {
       }
     }
     return fullState;
+  }
+
+  /**
+   * Returns a raw copy of keys for a provider for server-side health checks only.
+   */
+  getRawKeysForServerTest(provider: KeyProvider): string[] {
+    return [...this.getProviderKeys(provider)];
   }
 
   /**
@@ -137,6 +169,9 @@ export class KeyPoolManager {
           exhaustedUntil: null,
           failCount: state?.failCount ?? 0,
           lastUsedAt: now,
+          keyStatus: 'available',
+          lastErrorCode: null,
+          lastReason: null,
         });
 
         logger.debug('Assigned API key slot', { provider, keyIndex });
@@ -163,7 +198,8 @@ export class KeyPoolManager {
   async markExhausted(
     provider: KeyProvider,
     keyIndex: number,
-    cooldownMs?: number
+    cooldownMs?: number,
+    meta?: { httpStatus?: number; reason?: string }
   ): Promise<KeyState> {
     const keys = this.getProviderKeys(provider);
     if (keyIndex < 0 || keyIndex >= keys.length) {
@@ -180,13 +216,55 @@ export class KeyPoolManager {
       exhaustedUntil: now + effectiveCooldown,
       failCount: existing.failCount + 1,
       lastUsedAt: now,
+      keyStatus: 'exhausted',
+      lastErrorCode: meta?.httpStatus ?? 429,
+      lastReason: meta?.reason ?? 'rate limit / quota exhausted',
     };
 
     logger.warn('Marked API key slot exhausted', {
       provider,
       keyIndex,
+      httpStatus: nextState.lastErrorCode,
+      reason: nextState.lastReason,
       failCount: nextState.failCount,
       exhaustedUntil: nextState.exhaustedUntil,
+    });
+
+    return this.writeState(nextState);
+  }
+
+  async markInvalid(
+    provider: KeyProvider,
+    keyIndex: number,
+    httpStatus = 401,
+    reason = 'authentication failed',
+    cooldownMs = INVALID_KEY_COOLDOWN_MS
+  ): Promise<KeyState> {
+    const keys = this.getProviderKeys(provider);
+    if (keyIndex < 0 || keyIndex >= keys.length) {
+      throw new ValidationError(`Invalid keyIndex ${keyIndex} for provider "${provider}".`);
+    }
+
+    const existing = await this.readState(provider, keyIndex);
+    const now = Date.now();
+    const effectiveCooldown = this.defaultCooldownMsOverride ?? cooldownMs;
+    const nextState: Omit<KeyState, 'id'> = {
+      provider,
+      keyIndex,
+      exhaustedUntil: now + effectiveCooldown,
+      failCount: existing.failCount + 1,
+      lastUsedAt: now,
+      keyStatus: 'invalid',
+      lastErrorCode: httpStatus,
+      lastReason: reason,
+    };
+
+    logger.warn('Marked API key slot invalid (auth/permission failed)', {
+      provider,
+      keyIndex,
+      httpStatus,
+      reason,
+      cooldownUntil: nextState.exhaustedUntil,
     });
 
     return this.writeState(nextState);
@@ -213,6 +291,9 @@ export class KeyPoolManager {
       exhaustedUntil: null,
       failCount: existing.failCount,
       lastUsedAt: Date.now(),
+      keyStatus: 'available',
+      lastErrorCode: null,
+      lastReason: null,
     });
   }
 
@@ -234,7 +315,35 @@ export class KeyPoolManager {
       exhaustedUntil: null,
       failCount: 0,
       lastUsedAt: existing.lastUsedAt,
+      keyStatus: 'available',
+      lastErrorCode: null,
+      lastReason: null,
     });
+  }
+
+  async resetAllCooldowns(): Promise<{ resetCount: number; poolStatus: KeyPoolStatusResponse }> {
+    let resetCount = 0;
+    for (const provider of KEY_PROVIDERS) {
+      const keys = this.keysByProvider[provider];
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const existing = await this.readState(provider, keyIndex);
+        await this.writeState({
+          provider,
+          keyIndex,
+          exhaustedUntil: null,
+          failCount: 0,
+          lastUsedAt: existing.lastUsedAt,
+          keyStatus: 'available',
+          lastErrorCode: null,
+          lastReason: null,
+        });
+        resetCount += 1;
+      }
+    }
+
+    logger.info('Cleared all API key cooldown and error states', { resetCount });
+    const poolStatus = await this.getPoolStatus();
+    return { resetCount, poolStatus };
   }
 
   getConfiguredCounts(): Record<KeyProvider, number> {
@@ -246,12 +355,57 @@ export class KeyPoolManager {
     };
   }
 
+  async buildDiagnosticSummary(providers: KeyProvider[] = [...KEY_PROVIDERS]): Promise<string> {
+    const now = Date.now();
+    const segments: string[] = [];
+
+    for (const provider of providers) {
+      const label = SHORT_PROVIDER_LABEL[provider];
+      const keys = this.keysByProvider[provider] ?? [];
+      if (keys.length === 0) {
+        segments.push(`${label}: not configured (${PROVIDER_META[provider].envVar} empty).`);
+        continue;
+      }
+
+      const states = await this.readProviderStates(provider);
+      const slotDescriptions: string[] = [];
+
+      for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+        const state = states.get(keyIndex);
+        const exhaustedUntil = state?.exhaustedUntil ?? null;
+        const inCooldown = exhaustedUntil !== null && exhaustedUntil > now;
+        const keyNum = keyIndex + 1;
+
+        if (!inCooldown) {
+          slotDescriptions.push(keys.length === 1 ? 'ready' : `key ${keyNum} ready`);
+        } else if (state?.keyStatus === 'invalid') {
+          const code = state.lastErrorCode ?? 401;
+          const reason = state.lastReason || 'authentication failed';
+          slotDescriptions.push(`key ${keyNum} rejected (${code} ${reason})`);
+        } else {
+          const untilLabel = formatUtcCooldownTime(exhaustedUntil);
+          const extra =
+            state?.lastReason && state.lastReason !== 'rate limit / quota exhausted'
+              ? ` (${state.lastReason})`
+              : '';
+          slotDescriptions.push(`key ${keyNum} in cooldown until ${untilLabel}${extra}`);
+        }
+      }
+
+      const noun = keys.length === 1 ? '1 key configured' : `${keys.length} keys configured`;
+      segments.push(`${label}: ${noun}, ${slotDescriptions.join(', ')}.`);
+    }
+
+    return segments.join(' ');
+  }
+
   /**
    * Returns sanitized pool telemetry for every provider. Never exposes raw API keys.
    */
   async getPoolStatus(): Promise<KeyPoolStatusResponse> {
     const now = Date.now();
     const providers: ProviderPoolSummary[] = [];
+    const modelSummaries = await getAllModelSummaries();
 
     for (const provider of KEY_PROVIDERS) {
       const keys = this.keysByProvider[provider];
@@ -264,6 +418,11 @@ export class KeyPoolManager {
         const state = states.get(keyIndex);
         const exhaustedUntil = state?.exhaustedUntil ?? null;
         const inCooldown = exhaustedUntil !== null && exhaustedUntil > now;
+        const keyStatus: KeySlotClassification = inCooldown
+          ? state?.keyStatus === 'invalid'
+            ? 'invalid'
+            : 'exhausted'
+          : 'available';
 
         if (inCooldown) {
           cooldownCount += 1;
@@ -276,12 +435,16 @@ export class KeyPoolManager {
           provider,
           keyIndex,
           status: inCooldown ? 'cooldown' : 'available',
+          keyStatus,
           exhaustedUntil: inCooldown ? exhaustedUntil : null,
           failCount: state?.failCount ?? 0,
           lastUsedAt: state?.lastUsedAt ?? null,
+          lastErrorCode: inCooldown ? (state?.lastErrorCode ?? null) : null,
+          lastReason: inCooldown ? (state?.lastReason ?? null) : null,
         });
       }
 
+      const modelMeta = modelSummaries[provider];
       providers.push({
         provider,
         label: PROVIDER_META[provider].label,
@@ -290,6 +453,10 @@ export class KeyPoolManager {
         availableCount,
         cooldownCount,
         slots,
+        activeModel: modelMeta?.activeModel ?? null,
+        defaultModel: modelMeta?.defaultModel ?? null,
+        modelAutoSelected: Boolean(modelMeta?.autoSelected),
+        modelUpdatedAt: modelMeta?.updatedAt ?? null,
       });
     }
 

@@ -50,7 +50,7 @@ function AuthorizedSceneImage({
 
   if (missing || !src) {
     return (
-      <div className="h-32 w-full rounded-lg border border-dashed border-slate-200 bg-slate-50 flex items-center justify-center text-[11px] text-slate-400 gap-1.5">
+      <div className="h-32 w-full rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center text-[11px] text-slate-500 dark:text-slate-400 gap-1.5">
         <ImageIcon className="w-4 h-4" />
         <span>{missing ? 'Image not generated yet' : 'Loading preview...'}</span>
       </div>
@@ -61,7 +61,7 @@ function AuthorizedSceneImage({
     <img
       src={src}
       alt={`Scene ${sceneIndex}`}
-      className="h-36 w-full object-cover rounded-lg border border-slate-200 bg-slate-900"
+      className="h-36 w-full object-cover rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-900"
     />
   );
 }
@@ -93,15 +93,15 @@ function AuthorizedThumbnail({ videoId, refreshKey }: { videoId: string; refresh
 
   if (!src) return null;
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/50 text-xs font-semibold text-slate-900 uppercase tracking-wider">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/60 text-xs font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
         YouTube Thumbnail (1280x720 JPG)
       </div>
       <div className="p-4">
         <img
           src={src}
           alt="Generated video thumbnail"
-          className="w-full max-w-md rounded-lg border border-slate-200"
+          className="w-full max-w-md rounded-lg border border-slate-200 dark:border-slate-700"
         />
       </div>
     </div>
@@ -177,23 +177,23 @@ export function PlanDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="plan-detail-title"
     >
-      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+      <div className="w-full max-w-4xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-white shrink-0">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 bg-white dark:bg-slate-900 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span className="font-medium text-slate-700">{channelName || 'Content Profile'}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-slate-700 dark:text-slate-200">{channelName || 'Content Profile'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{video.targetLengthSeconds}s target</span>
               {video.actualTotalSeconds ? (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-emerald-700">
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                     {video.actualTotalSeconds}s actual audio
                   </span>
                 </>
@@ -206,14 +206,14 @@ export function PlanDetailModal({
               {video.providerUsed && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono text-xs text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
+                  <span className="font-mono text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 rounded">
                     {video.providerUsed}
                     {video.modelUsed ? ` (${video.modelUsed})` : ''}
                   </span>
                 </>
               )}
             </div>
-            <h2 id="plan-detail-title" className="text-lg font-semibold text-slate-900 truncate mt-1">
+            <h2 id="plan-detail-title" className="text-lg font-semibold text-slate-900 dark:text-white truncate mt-1">
               {video.title || video.topic}
             </h2>
           </div>
@@ -224,7 +224,7 @@ export function PlanDetailModal({
                 type="button"
                 onClick={() => onRegenerate(video)}
                 disabled={regenerating}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap"
               >
                 <Sparkles className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
                 <span>{regenerating ? 'Regenerating...' : 'Re-plan with AI'}</span>
@@ -233,7 +233,7 @@ export function PlanDetailModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors"
+              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -243,20 +243,20 @@ export function PlanDetailModal({
         {/* Scrollable Content */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1">
           {sceneError && (
-            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+            <div className="p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg">
               {sceneError}
             </div>
           )}
 
           {/* Topic & Metadata overview */}
-          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div>
-              <div className="text-slate-500 font-medium">Topic</div>
-              <div className="text-slate-900 mt-0.5 font-medium">{video.topic}</div>
+              <div className="text-slate-500 dark:text-slate-400 font-medium">Topic</div>
+              <div className="text-slate-900 dark:text-white mt-0.5 font-medium">{video.topic}</div>
             </div>
             <div>
-              <div className="text-slate-500 font-medium">Script Metric</div>
-              <div className="text-slate-900 mt-0.5 font-mono tabular-nums">
+              <div className="text-slate-500 dark:text-slate-400 font-medium">Script Metric</div>
+              <div className="text-slate-900 dark:text-white mt-0.5 font-mono tabular-nums">
                 {wordCount} words · ~
                 {Math.round(
                   (wordCount /
@@ -270,8 +270,8 @@ export function PlanDetailModal({
               </div>
             </div>
             <div>
-              <div className="text-slate-500 font-medium">Scene Breakdown</div>
-              <div className="text-slate-900 mt-0.5 font-mono tabular-nums">
+              <div className="text-slate-500 dark:text-slate-400 font-medium">Scene Breakdown</div>
+              <div className="text-slate-900 dark:text-white mt-0.5 font-mono tabular-nums">
                 {scenes.length} visual scenes
               </div>
             </div>
@@ -281,21 +281,21 @@ export function PlanDetailModal({
 
           {/* Full Narration Script */}
           {video.fullScript && (
-            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/50">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
                   Full Narration Script
                 </h3>
                 <button
                   type="button"
                   onClick={handleCopyScript}
-                  className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 font-medium"
+                  className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium"
                 >
-                  {copiedScript ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedScript ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedScript ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
-              <div className="p-5 text-sm text-slate-700 leading-relaxed font-sans whitespace-pre-wrap">
+              <div className="p-5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed font-sans whitespace-pre-wrap">
                 {video.fullScript}
               </div>
             </section>
@@ -304,13 +304,13 @@ export function PlanDetailModal({
           {/* Scene by Scene breakdown + Image Previews */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Scenes &amp; Visual Assets ({scenes.length})
               </h3>
             </div>
 
             {scenes.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-500">
+              <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
                 No scenes generated yet. Click &quot;Re-plan with AI&quot; to generate scene breakdown.
               </div>
             ) : (
@@ -318,30 +318,30 @@ export function PlanDetailModal({
                 {scenes.map((scene) => (
                   <div
                     key={scene.sceneIndex}
-                    className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 hover:border-slate-300 transition-colors"
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-mono font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-6 h-6 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-mono font-semibold flex items-center justify-center shrink-0">
                           {scene.sceneIndex}
                         </span>
-                        <span className="text-xs font-mono font-medium text-slate-600 tabular-nums">
+                        <span className="text-xs font-mono font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                           {scene.actualSeconds
                             ? `${scene.actualSeconds.toFixed(2)}s actual`
                             : `${scene.estimatedDurationSeconds}s est`}
                         </span>
                         {scene.sceneType && (
-                          <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                          <span className="text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded">
                             {scene.sceneType}
                           </span>
                         )}
                         {scene.fallbackUsed && (
-                          <span className="text-[11px] font-mono bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded border border-amber-200">
+                          <span className="text-[11px] font-mono bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">
                             gradient fallback
                           </span>
                         )}
                         {scene.imageProviderUsed && !scene.fallbackUsed && (
-                          <span className="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
                             {scene.imageProviderUsed}
                           </span>
                         )}
@@ -352,7 +352,7 @@ export function PlanDetailModal({
                           type="button"
                           disabled={busyScene === scene.sceneIndex}
                           onClick={() => void handleRegenerateScene(scene.sceneIndex)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors disabled:opacity-50"
                         >
                           <RefreshCw
                             className={`w-3 h-3 ${busyScene === scene.sceneIndex ? 'animate-spin' : ''}`}
@@ -360,7 +360,7 @@ export function PlanDetailModal({
                           <span>Regenerate image</span>
                         </button>
 
-                        <label className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer transition-colors">
+                        <label className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md cursor-pointer transition-colors">
                           <Upload className="w-3 h-3" />
                           <span>Upload</span>
                           <input
@@ -381,7 +381,7 @@ export function PlanDetailModal({
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
                       <div>
-                        <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                        <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
                           Preview
                         </div>
                         {scene.imagePath ? (
@@ -391,26 +391,26 @@ export function PlanDetailModal({
                             refreshKey={refreshKey}
                           />
                         ) : (
-                          <div className="h-32 w-full rounded-lg border border-dashed border-slate-200 bg-slate-50 flex items-center justify-center text-[11px] text-slate-400">
+                          <div className="h-32 w-full rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center text-[11px] text-slate-500 dark:text-slate-400">
                             Not generated yet
                           </div>
                         )}
                       </div>
 
                       <div>
-                        <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                        <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
                           Voiceover Narration
                         </div>
-                        <p className="text-xs text-slate-800 leading-relaxed bg-slate-50/70 p-3 rounded-lg border border-slate-100">
+                        <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed bg-slate-50/70 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-100 dark:border-slate-700">
                           &ldquo;{scene.narration}&rdquo;
                         </p>
                       </div>
 
                       <div>
-                        <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                        <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
                           Visual Prompt
                         </div>
-                        <p className="text-xs text-slate-700 leading-relaxed bg-slate-50/70 p-3 rounded-lg border border-slate-100 font-mono">
+                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50/70 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-100 dark:border-slate-700 font-mono">
                           {scene.imagePromptUsed || scene.visualPrompt}
                         </p>
                       </div>
@@ -421,18 +421,18 @@ export function PlanDetailModal({
             )}
           </section>
 
-          {/* Caption Timing Preview (M3) */}
+          {/* Caption Timing Preview */}
           {video.captions && (
-            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/50">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
                   Caption Timing Preview ({video.captions.alignmentMode})
                 </h3>
-                <span className="text-xs font-mono text-slate-500">
+                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                   {video.captions.cues.length} cues · {video.captions.words.length} words
                 </span>
               </div>
-              <pre className="p-4 text-xs font-mono text-slate-700 bg-slate-50/40 max-h-56 overflow-y-auto whitespace-pre-wrap">
+              <pre className="p-4 text-xs font-mono text-slate-700 dark:text-slate-300 bg-slate-50/40 dark:bg-slate-950/60 max-h-56 overflow-y-auto whitespace-pre-wrap">
                 {video.captions.previewText}
               </pre>
             </section>
@@ -440,21 +440,21 @@ export function PlanDetailModal({
 
           {/* YouTube Description */}
           {video.description && (
-            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wider">
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/50">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
                   YouTube Description &amp; Hashtags
                 </h3>
                 <button
                   type="button"
                   onClick={handleCopyDescription}
-                  className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 font-medium"
+                  className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium"
                 >
-                  {copiedDescription ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedDescription ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedDescription ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
-              <div className="p-5 text-xs text-slate-700 font-mono whitespace-pre-wrap leading-relaxed">
+              <div className="p-5 text-xs text-slate-700 dark:text-slate-300 font-mono whitespace-pre-wrap leading-relaxed">
                 {video.description}
               </div>
             </section>
@@ -462,8 +462,8 @@ export function PlanDetailModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
-          <div className="text-xs text-slate-500 flex items-center gap-1.5">
+        <div className="px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex items-center justify-between shrink-0">
+          <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Film className="w-3.5 h-3.5 text-slate-400" />
             <span>
               Status: {video.status}
@@ -473,7 +473,7 @@ export function PlanDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700"
           >
             Close
           </button>

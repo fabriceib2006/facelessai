@@ -4,6 +4,7 @@ import type {
   KeyPoolStatusResponse,
   KeyProvider,
   KeyState,
+  KeyTestAllResponse,
   PlanVideoRequest,
   PlanVideoResponse,
   SuggestStyleResponse,
@@ -20,6 +21,7 @@ export interface ApiError extends Error {
   code?: string;
   statusCode?: number;
   stage?: string;
+  details?: string;
 }
 
 async function getAuthHeaders(extra?: HeadersInit): Promise<Record<string, string>> {
@@ -60,6 +62,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     err.statusCode = res.status;
     if ('stage' in errorObj && errorObj.stage) {
       err.stage = errorObj.stage;
+    }
+    if ('details' in errorObj && errorObj.details) {
+      err.details = errorObj.details;
     }
     throw err;
   }
@@ -105,6 +110,21 @@ export const serverApi = {
     return requestJson<KeyState>(`/api/keypool/${provider}/${keyIndex}/reset`, {
       method: 'POST',
     });
+  },
+
+  testAllKeys(): Promise<KeyTestAllResponse> {
+    return requestJson<KeyTestAllResponse>('/api/keys/test', {
+      method: 'POST',
+    });
+  },
+
+  resetAllKeyCooldowns(): Promise<{ resetCount: number; poolStatus: KeyPoolStatusResponse }> {
+    return requestJson<{ resetCount: number; poolStatus: KeyPoolStatusResponse }>(
+      '/api/keys/reset-cooldowns',
+      {
+        method: 'POST',
+      }
+    );
   },
 
   planVideo(req: PlanVideoRequest): Promise<PlanVideoResponse> {
@@ -239,6 +259,35 @@ export const serverApi = {
       method: 'POST',
       body: JSON.stringify(options ?? {}),
     });
+  },
+
+  deleteVideo(
+    videoId: string,
+    options?: { deleteFromYouTube?: boolean }
+  ): Promise<{ deleted: boolean; videoId: string; deletedFromYouTube: boolean }> {
+    return requestJson(`/api/videos/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({
+        deleteFromYouTube: Boolean(options?.deleteFromYouTube),
+      }),
+    });
+  },
+
+  syncYouTube(options?: {
+    force?: boolean;
+    videoIds?: string[];
+  }): Promise<import('../../../shared/src/index.js').YouTubeSyncStatus> {
+    return requestJson('/api/youtube/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        force: Boolean(options?.force),
+        ...(options?.videoIds ? { videoIds: options.videoIds } : {}),
+      }),
+    });
+  },
+
+  getYouTubeSyncStatus(): Promise<import('../../../shared/src/index.js').YouTubeSyncStatus> {
+    return requestJson('/api/youtube/sync/status');
   },
 
   getSchedulerStatus(): Promise<import('../../../shared/src/index.js').SchedulerStatus> {

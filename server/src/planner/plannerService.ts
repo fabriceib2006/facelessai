@@ -260,6 +260,7 @@ Return ONLY the raw JSON object.`;
         title: plan.title,
         status: 'ready',
         targetLengthSeconds: plan.targetLengthSeconds,
+        ...(req.scheduledFor !== undefined ? { scheduledFor: req.scheduledFor } : {}),
         description: plan.description,
         fullScript: plan.fullScript,
         scenes: plan.scenes,
@@ -284,7 +285,7 @@ Return ONLY the raw JSON object.`;
         title: plan.title,
         status: 'ready',
         targetLengthSeconds: plan.targetLengthSeconds,
-        scheduledFor: null,
+        scheduledFor: req.scheduledFor ?? null,
         error: null,
         description: plan.description,
         fullScript: plan.fullScript,
@@ -333,6 +334,17 @@ You MUST output ONLY a valid JSON object matching this schema:
 }`;
 
     const performanceContext = await analyticsService.buildPlannerPerformanceContext(channel.id);
+    const pastVideos = await videosRepo.list({ channelId, includeDeleted: true, limitCount: 60 });
+    const pastTopics = Array.from(
+      new Set(pastVideos.map((v) => v.topic.trim()).filter(Boolean))
+    );
+    const doNotRepeatPrompt =
+      pastTopics.length > 0
+        ? `\nDO NOT REPEAT THESE PREVIOUSLY USED TOPICS (including archived/deleted topics):\n${pastTopics
+            .slice(0, 40)
+            .map((t) => `- "${t}"`)
+            .join('\n')}\n`
+        : '';
 
     const userPrompt = `Generate ${count} viral ${
       isShort ? 'YouTube Shorts (vertical, fast-paced, <100 char title, 2-second hook)' : 'YouTube'
@@ -342,7 +354,7 @@ You MUST output ONLY a valid JSON object matching this schema:
 - Niche: "${channel.niche}"
 - Language: "${channel.language}"
 - Image Style: "${channel.styleGuide}"
-${performanceContext ? `\nRECENT PERFORMANCE FEEDBACK:\n${performanceContext}\n` : ''}
+${performanceContext ? `\nRECENT PERFORMANCE FEEDBACK:\n${performanceContext}\n` : ''}${doNotRepeatPrompt}
 ${
   isShort
     ? 'Keep every title strictly under 100 characters and make every "hook" an instant 2-second scroll-stopper.'

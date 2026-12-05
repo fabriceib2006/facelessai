@@ -1,20 +1,24 @@
 import { Router } from 'express';
 import { videosRepo } from '../db/repositories/index.js';
+import { getEffectiveModel } from '../keypool/index.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { plannerConfig } from './config.js';
-import { getActiveNvidiaModel } from './modelResolver.js';
 import { plannerService } from './plannerService.js';
 
 export const plannerRouter = Router();
 
-plannerRouter.get('/config', (_req, res) => {
+plannerRouter.get('/config', async (_req, res) => {
+  const [nvidiaEff, geminiEff] = await Promise.all([
+    getEffectiveModel('nvidia_scenes'),
+    getEffectiveModel('gemini'),
+  ]);
   res.json({
     ok: true,
     data: {
       nvidiaBaseUrl: plannerConfig.nvidiaBaseUrl,
-      activeNvidiaModel: getActiveNvidiaModel(),
+      activeNvidiaModel: nvidiaEff.model,
       preferredNvidiaModels: plannerConfig.preferredNvidiaModels,
-      geminiModel: plannerConfig.geminiDefaultModel,
+      geminiModel: geminiEff.model,
       maxValidationRetries: plannerConfig.maxValidationRetries,
     },
   });
@@ -35,6 +39,12 @@ plannerRouter.post('/plan', async (req, res, next) => {
       typeof body.targetLengthSeconds === 'number' && Number.isFinite(body.targetLengthSeconds)
         ? Math.round(body.targetLengthSeconds)
         : undefined;
+    const scheduledFor =
+      typeof body.scheduledFor === 'number' && Number.isFinite(body.scheduledFor)
+        ? body.scheduledFor
+        : body.scheduledFor === null
+          ? null
+          : undefined;
 
     const result = await plannerService.planVideo({
       channelId,
@@ -42,6 +52,7 @@ plannerRouter.post('/plan', async (req, res, next) => {
       title,
       videoId,
       targetLengthSeconds,
+      scheduledFor,
     });
 
     res.status(200).json({ ok: true, data: result });

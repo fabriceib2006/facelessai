@@ -13,6 +13,8 @@ export const FIRESTORE_COLLECTIONS = {
   QUOTA: 'quota',
   SKIPPED_SLOTS: 'skippedSlots',
   SCHEDULER_STATE: 'schedulerState',
+  USER_SETTINGS: 'userSettings',
+  YOUTUBE_SYNC_STATE: 'youtubeSyncState',
 } as const;
 
 export const KEY_PROVIDERS: readonly KeyProvider[] = [
@@ -55,6 +57,7 @@ export const VIDEO_STATUSES: readonly VideoStatus[] = [
   'scheduled',
   'published',
   'failed',
+  'deleted',
 ] as const;
 
 export const VIDEO_STATUS_LABELS: Record<VideoStatus, string> = {
@@ -64,6 +67,7 @@ export const VIDEO_STATUS_LABELS: Record<VideoStatus, string> = {
   scheduled: 'Scheduled',
   published: 'Published',
   failed: 'Failed',
+  deleted: 'Deleted',
 };
 
 export const YOUTUBE_CATEGORY_OPTIONS = [
@@ -90,3 +94,7 @@ export const YOUTUBE_INVALID_GRANT_WARNING =
   'Reconnect YouTube (consent screen may be in Testing mode)';
 export const YOUTUBE_DAILY_QUOTA_STOP_UNITS = 9000;
 export const YOUTUBE_UPLOAD_QUOTA_COST = 1600;
+export const YOUTUBE_DELETE_QUOTA_COST = 50;
+export const YOUTUBE_LIST_QUOTA_COST = 1;
+export const YOUTUBE_DAILY_QUOTA_SYNC_CAP = 8500;
+

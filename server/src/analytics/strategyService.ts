@@ -130,7 +130,8 @@ export const strategyService = {
       throw new NotFoundError(`Channel "${channelId}" not found.`);
     }
 
-    const videos = await videosRepo.list({ channelId, limitCount: 60 });
+    const rawVideos = await videosRepo.list({ channelId, limitCount: 60 });
+    const videos = rawVideos.filter((v) => v.status !== 'deleted' && !v.deletedAt);
     const db = getFirestoreDb();
     const metricsMap = new Map<string, VideoMetricSnapshot>();
 
@@ -138,7 +139,10 @@ export const strategyService = {
       for (const v of videos) {
         const mDoc = await db.collection(FIRESTORE_COLLECTIONS.VIDEO_METRICS).doc(v.id).get();
         if (mDoc.exists) {
-          metricsMap.set(v.id, mDoc.data() as VideoMetricSnapshot);
+          const m = mDoc.data() as VideoMetricSnapshot & { excluded?: boolean };
+          if (!m.excluded) {
+            metricsMap.set(v.id, m);
+          }
         }
       }
     }

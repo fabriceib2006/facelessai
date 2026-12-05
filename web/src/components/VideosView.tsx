@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
@@ -8,7 +9,6 @@ import {
   Film,
   Loader2,
   Play,
-  Plus,
   RefreshCw,
   Search,
   Sparkles,
@@ -17,19 +17,15 @@ import {
   Video as VideoIcon,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_CHANNEL_FORMAT,
-  LONG_LENGTH_PRESETS,
-  SHORT_LENGTH_PRESETS,
-  SHORT_MAX_LENGTH_SECONDS,
   VIDEO_STATUSES,
   VIDEO_STATUS_LABELS,
-  YOUTUBE_AUDIT_FORM_URL,
   type Channel,
   type CreateVideoInput,
   type Video,
   type VideoStatus,
+  type YouTubeSyncStatus,
 } from '../../../shared/src/index.ts';
 import { serverApi } from '../lib/api.ts';
 import { GeneratePlanModal } from './GeneratePlanModal.tsx';
@@ -39,12 +35,15 @@ interface VideosViewProps {
   videos: Video[];
   channels: Channel[];
   loading: boolean;
-  onCreate: (input: CreateVideoInput) => Promise<void>;
   onUpdate: (id: string, input: Partial<CreateVideoInput>) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
+  onDelete: (id: string, options?: { deleteFromYouTube?: boolean }) => Promise<void>;
+  ytSyncStatus: YouTubeSyncStatus | null;
+  onSyncYouTube: (force?: boolean) => Promise<YouTubeSyncStatus | null>;
+  syncingYouTube: boolean;
   modalOpen: boolean;
   onOpenModal: () => void;
   onCloseModal: () => void;
+  onNavigateToKeys?: () => void;
 }
 
 function getFriendlyStageName(rawStage?: string): string {
@@ -59,7 +58,15 @@ function getFriendlyStageName(rawStage?: string): string {
   return rawStage;
 }
 
-function StatusBadge({ status }: { status: VideoStatus }) {
+function StatusBadge({ status, deletedFrom }: { status: VideoStatus; deletedFrom?: 'app' | 'youtube' | null }) {
+  if (status === 'deleted') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700">
+        <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+        <span>{deletedFrom === 'youtube' ? 'Removed on YouTube' : 'Deleted'}</span>
+      </span>
+    );
+  }
   if (status === 'published' || status === 'ready') {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-400 rounded-lg border border-emerald-200 dark:border-emerald-800">
@@ -96,27 +103,20 @@ export function VideosView({
   videos,
   channels,
   loading,
-  onCreate,
   onUpdate,
   onDelete,
+  ytSyncStatus,
+  onSyncYouTube,
+  syncingYouTube,
   modalOpen,
   onOpenModal,
   onCloseModal,
+  onNavigateToKeys,
 }: VideosViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | VideoStatus>('all');
   const [search, setSearch] = useState('');
 
-  const [channelId, setChannelId] = useState('');
-  const [topic, setTopic] = useState('');
-  const [title, setTitle] = useState('');
-  const [targetLengthSeconds, setTargetLengthSeconds] = useState(60);
-  const [status, setStatus] = useState<VideoStatus>('planned');
-  const [scheduledForInput, setScheduledForInput] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
   const [inspectingVideo, setInspectingVideo] = useState<Video | null>(null);
-  const [generatePlanModalOpen, setGeneratePlanModalOpen] = useState(false);
   const [planningVideoId, setPlanningVideoId] = useState<string | null>(null);
   const [generatingVideoId, setGeneratingVideoId] = useState<string | null>(null);
   const [previewVideo, setPreviewVideo] = useState<Video | null>(null);
@@ -126,6 +126,14 @@ export function VideosView({
   const [uploadingVideoId, setUploadingVideoId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<Video | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [lastDeleteMode, setLastDeleteMode] = useState<boolean>(false);
+
+  const knownYoutubeDeletedIdsRef = useRef<Set<string> | null>(null);
+  const didInitialSyncRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -138,6 +146,90 @@ export function VideosView({
     const t = window.setTimeout(() => setToastMessage(null), 4000);
     return () => window.clearTimeout(t);
   }, [toastMessage]);
+
+  // Run rate-limited YouTube sync once when Videos view opens
+  useEffect(() => {
+    if (didInitialSyncRef.current) return;
+    didInitialSyncRef.current = true;
+    void onSyncYouTube(false).then((res) => {
+      if (res && typeof res.deleted === 'number' && res.deleted > 0) {
+        setToastMessage('A video was removed on YouTube');
+      }
+    });
+  }, [onSyncYouTube]);
+
+  // Watch live Firestore updates for background YouTube deletions
+  useEffect(() => {
+    if (loading) return;
+    const currentDeletedFromYt = new Set(
+      videos
+        .filter((v) => (v.status === 'deleted' || Boolean(v.deletedAt)) && v.deletedFrom === 'youtube')
+        .map((v) => v.id)
+    );
+    if (knownYoutubeDeletedIdsRef.current === null) {
+      knownYoutubeDeletedIdsRef.current = currentDeletedFromYt;
+      return;
+    }
+    let newlyRemoved = false;
+    for (const id of currentDeletedFromYt) {
+      if (!knownYoutubeDeletedIdsRef.current.has(id)) {
+        newlyRemoved = true;
+        break;
+      }
+    }
+    knownYoutubeDeletedIdsRef.current = currentDeletedFromYt;
+    if (newlyRemoved) {
+      setToastMessage('A video was removed on YouTube');
+    }
+  }, [videos, loading]);
+
+  const activeVideos = useMemo(
+    () => videos.filter((v) => v.status !== 'deleted' && !v.deletedAt),
+    [videos]
+  );
+
+  const handleManualSync = async () => {
+    setActionError(null);
+    const res = await onSyncYouTube(true);
+    if (!res) return;
+    if (res.deleted && res.deleted > 0) {
+      setToastMessage('A video was removed on YouTube');
+    } else if (res.updated && res.updated > 0) {
+      setToastMessage(`Synced ${res.updated} update(s) from YouTube.`);
+    } else if (res.skipped === 'not_connected') {
+      setToastMessage('Connect YouTube in Schedule to enable sync.');
+    } else {
+      setToastMessage('YouTube sync is up to date.');
+    }
+  };
+
+  const openDeleteConfirm = (video: Video) => {
+    setDeleteTarget(video);
+    setDeleteError(null);
+    setLastDeleteMode(Boolean(video.youtubeVideoId));
+  };
+
+  const executeConfirmDelete = async (deleteFromYouTube: boolean) => {
+    if (!deleteTarget) return;
+    setLastDeleteMode(deleteFromYouTube);
+    setDeletingBusy(true);
+    setDeleteError(null);
+    try {
+      await onDelete(deleteTarget.id, { deleteFromYouTube });
+      setDeleteTarget(null);
+      setToastMessage(
+        deleteFromYouTube
+          ? 'Video deleted from YouTube and removed from queue.'
+          : 'Video removed from queue.'
+      );
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Failed to delete video. Please try again.'
+      );
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   const handlePlanExistingVideo = async (video: Video) => {
     setPlanningVideoId(video.id);
@@ -229,7 +321,13 @@ export function VideosView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return videos.filter((v) => {
-      if (statusFilter !== 'all' && v.status !== statusFilter) return false;
+      const isDeleted = v.status === 'deleted' || Boolean(v.deletedAt);
+      if (statusFilter === 'deleted') {
+        if (!isDeleted) return false;
+      } else {
+        if (isDeleted) return false;
+        if (statusFilter !== 'all' && v.status !== statusFilter) return false;
+      }
       if (!q) return true;
       return (
         v.title.toLowerCase().includes(q) ||
@@ -238,78 +336,6 @@ export function VideosView({
       );
     });
   }, [videos, statusFilter, search, channelMap]);
-
-  const selectedQueueChannel = useMemo(() => {
-    const resolvedId = channelId || channels[0]?.id || '';
-    return channels.find((c) => c.id === resolvedId) ?? channels[0];
-  }, [channels, channelId]);
-  const isShortQueueChannel =
-    (selectedQueueChannel?.format ?? DEFAULT_CHANNEL_FORMAT) === 'short';
-  const queueLengthPresets = isShortQueueChannel
-    ? SHORT_LENGTH_PRESETS
-    : LONG_LENGTH_PRESETS;
-  const maxQueueLength = isShortQueueChannel ? SHORT_MAX_LENGTH_SECONDS : 3600;
-
-  const openCreate = () => {
-    const defaultChannel = channels[0];
-    const isShortDefault = (defaultChannel?.format ?? DEFAULT_CHANNEL_FORMAT) === 'short';
-    setChannelId(defaultChannel?.id ?? '');
-    setTopic('');
-    setTitle('');
-    setTargetLengthSeconds(isShortDefault ? 30 : 60);
-    setStatus('planned');
-    setScheduledForInput('');
-    setFormError(null);
-    onOpenModal();
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const resolvedChannel = channelId || channels[0]?.id || '';
-    if (!resolvedChannel || !topic.trim() || !title.trim()) {
-      setFormError('Content profile, topic, and title are required.');
-      return;
-    }
-
-    if (
-      !Number.isFinite(targetLengthSeconds) ||
-      targetLengthSeconds < 5 ||
-      targetLengthSeconds > maxQueueLength
-    ) {
-      setFormError(
-        `Target length must be between 5 and ${maxQueueLength} seconds for this ${
-          isShortQueueChannel ? 'Short' : 'Long'
-        } content profile.`
-      );
-      return;
-    }
-
-    const scheduledFor = scheduledForInput ? new Date(scheduledForInput).getTime() : null;
-    if (scheduledFor !== null && Number.isNaN(scheduledFor)) {
-      setFormError('Invalid scheduled date/time.');
-      return;
-    }
-
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      await onCreate({
-        channelId: resolvedChannel,
-        topic: topic.trim(),
-        title: title.trim(),
-        targetLengthSeconds: Math.round(Number(targetLengthSeconds)),
-        status,
-        scheduledFor,
-        error: null,
-      });
-      onCloseModal();
-      setToastMessage('Video added to queue.');
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed creating video record.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <div className="space-y-6 pb-20">
@@ -323,7 +349,7 @@ export function VideosView({
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -338,14 +364,31 @@ export function VideosView({
 
           <button
             type="button"
-            onClick={() => setGeneratePlanModalOpen(true)}
+            disabled={syncingYouTube}
+            onClick={() => void handleManualSync()}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingYouTube ? 'animate-spin' : ''}`} />
+            <span>{syncingYouTube ? 'Syncing...' : 'Sync'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenModal}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 transition-colors shadow-xs"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>AI Video Planner</span>
+            <span>Create a Video</span>
           </button>
         </div>
       </div>
+
+      {ytSyncStatus?.quotaPaused && ytSyncStatus.quotaWarning && (
+        <div className="p-3.5 text-xs text-amber-900 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>{ytSyncStatus.quotaWarning} Click Sync for an on-demand check.</span>
+        </div>
+      )}
 
       {actionError && (
         <div className="p-3.5 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl flex items-center justify-between gap-2">
@@ -353,7 +396,7 @@ export function VideosView({
           <button
             type="button"
             onClick={() => setActionError(null)}
-            className="text-red-500 hover:text-red-800"
+            className="text-red-500 hover:text-red-800 dark:hover:text-red-200"
             aria-label="Dismiss action error"
           >
             <X className="w-4 h-4" />
@@ -372,7 +415,7 @@ export function VideosView({
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          All ({videos.length})
+          All ({activeVideos.length})
         </button>
         {VIDEO_STATUSES.map((s) => (
           <button
@@ -400,21 +443,25 @@ export function VideosView({
         <div className="py-20 px-6 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl">
           <Film className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            {videos.length === 0 ? 'No video records in queue' : 'No matching videos'}
+            {activeVideos.length === 0 && statusFilter !== 'deleted'
+              ? 'No video records in queue'
+              : 'No matching videos'}
           </h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-            {channels.length === 0
-              ? 'Create a content profile first before adding planned videos to the queue.'
-              : 'Log a planned video topic or use the AI Video Planner to generate scripts.'}
+            {statusFilter === 'deleted'
+              ? 'Deleted or YouTube-removed videos appear here.'
+              : channels.length === 0
+                ? 'Create a content profile first before creating a video.'
+                : 'Use Create a Video to brainstorm a topic, generate a script, and render your video.'}
           </p>
-          {channels.length > 0 && videos.length === 0 && (
+          {channels.length > 0 && activeVideos.length === 0 && statusFilter !== 'deleted' && (
             <button
               type="button"
-              onClick={openCreate}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-xl hover:bg-slate-800 transition-colors shadow-xs"
+              onClick={onOpenModal}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 transition-colors shadow-xs"
             >
-              <Plus className="w-4 h-4" />
-              <span>Add Planned Video</span>
+              <Sparkles className="w-4 h-4" />
+              <span>Create a Video</span>
             </button>
           )}
         </div>
@@ -424,9 +471,11 @@ export function VideosView({
           <div className="md:hidden space-y-4">
             {filtered.map((video) => {
               const channel = channelMap.get(video.channelId);
+              const isDeleted = video.status === 'deleted' || Boolean(video.deletedAt);
               const isGeneratingThis = generatingVideoId === video.id || video.status === 'generating';
               const hasMp4 = Boolean(video.outputMp4Path);
               const canGenerate =
+                !isDeleted &&
                 !isGeneratingThis &&
                 (video.status === 'planned' || (video.status === 'ready' && !hasMp4));
 
@@ -444,7 +493,7 @@ export function VideosView({
                         {video.topic} · <span className="font-mono">{channel?.name ?? 'Channel'}</span>
                       </div>
                     </div>
-                    <StatusBadge status={video.status} />
+                    <StatusBadge status={video.status} deletedFrom={video.deletedFrom} />
                   </div>
 
                   {video.status === 'generating' && video.progress && (
@@ -463,44 +512,49 @@ export function VideosView({
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                    <span className="font-mono text-slate-500">
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
                       {video.scheduledFor ? new Date(video.scheduledFor).toLocaleString() : `${video.targetLengthSeconds}s target`}
                     </span>
 
-                    <div className="flex items-center gap-1.5">
-                      {canGenerate && (
+                    {!isDeleted && (
+                      <div className="flex items-center gap-1.5">
+                        {canGenerate && (
+                          <button
+                            type="button"
+                            onClick={() => void handleGenerateFullVideo(video)}
+                            className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-lg"
+                          >
+                            Generate
+                          </button>
+                        )}
+                        {hasMp4 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPreview(video)}
+                            aria-label={`Preview ${video.title}`}
+                            className="p-1.5 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg"
+                          >
+                            <Play className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => void handleGenerateFullVideo(video)}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-lg"
+                          onClick={() => void handlePlanExistingVideo(video)}
+                          aria-label={`AI script plan for ${video.title}`}
+                          className="p-1.5 text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg"
                         >
-                          Generate
+                          <Sparkles className="w-4 h-4" />
                         </button>
-                      )}
-                      {hasMp4 && (
                         <button
                           type="button"
-                          onClick={() => void handleOpenPreview(video)}
-                          className="p-1.5 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg"
+                          onClick={() => openDeleteConfirm(video)}
+                          aria-label={`Delete ${video.title}`}
+                          className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg"
                         >
-                          <Play className="w-4 h-4" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handlePlanExistingVideo(video)}
-                        className="p-1.5 text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg"
-                      >
-                        <Sparkles className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void onDelete(video.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -524,10 +578,12 @@ export function VideosView({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                   {filtered.map((video) => {
                     const channel = channelMap.get(video.channelId);
+                    const isDeleted = video.status === 'deleted' || Boolean(video.deletedAt);
                     const isGeneratingThis =
                       generatingVideoId === video.id || video.status === 'generating';
                     const hasMp4 = Boolean(video.outputMp4Path);
                     const canGenerate =
+                      !isDeleted &&
                       !isGeneratingThis &&
                       (video.status === 'planned' || (video.status === 'ready' && !hasMp4));
 
@@ -551,12 +607,12 @@ export function VideosView({
                                 <span>{video.scenes.length} Scenes · View Script</span>
                               </button>
                             )}
-                            {video.youtubeUrl && (
+                            {video.youtubeUrl && !isDeleted && (
                               <a
                                 href={video.youtubeUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-red-700 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>YouTube</span>
@@ -582,15 +638,15 @@ export function VideosView({
                             </div>
                           )}
                           {video.error && (
-                            <div className="text-xs text-red-600 mt-1 break-words">
+                            <div className="text-xs text-red-600 dark:text-red-400 mt-1 break-words">
                               {video.error}
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-6 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        <td className="py-3.5 px-6 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {channel?.name ?? video.channelId}
                         </td>
-                        <td className="py-3.5 px-6 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        <td className="py-3.5 px-6 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           <div>{video.targetLengthSeconds}s</div>
                           {typeof video.actualTotalSeconds === 'number' && (
                             <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
@@ -599,7 +655,7 @@ export function VideosView({
                           )}
                         </td>
                         <td className="py-3.5 px-6 whitespace-nowrap">
-                          <StatusBadge status={video.status} />
+                          <StatusBadge status={video.status} deletedFrom={video.deletedFrom} />
                         </td>
                         <td className="py-3.5 px-6 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {video.scheduledFor
@@ -607,65 +663,69 @@ export function VideosView({
                             : 'Unscheduled'}
                         </td>
                         <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {canGenerate && (
-                              <button
-                                type="button"
-                                onClick={() => void handleGenerateFullVideo(video)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
-                              >
-                                <VideoIcon className="w-3.5 h-3.5" />
-                                <span>Generate</span>
-                              </button>
-                            )}
-                            {hasMp4 && (
-                              <>
+                          {!isDeleted && (
+                            <div className="inline-flex items-center gap-1.5">
+                              {canGenerate && (
                                 <button
                                   type="button"
-                                  onClick={() => void handleOpenPreview(video)}
-                                  title="Preview rendered MP4 in 9:16 vertical player"
-                                  className="p-1.5 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors"
+                                  onClick={() => void handleGenerateFullVideo(video)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-lg hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
                                 >
-                                  <Play className="w-4 h-4" />
+                                  <VideoIcon className="w-3.5 h-3.5" />
+                                  <span>Generate</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={downloadingVideoId === video.id}
-                                  onClick={() => void handleDownloadMp4(video)}
-                                  className="p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                                >
-                                  <Download className="w-4 h-4" />
-                                </button>
-                                {!video.youtubeVideoId && video.status === 'ready' && (
+                              )}
+                              {hasMp4 && (
+                                <>
                                   <button
                                     type="button"
-                                    disabled={uploadingVideoId === video.id}
-                                    onClick={() => void handleUploadToYouTube(video)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 dark:bg-red-950/40 rounded-lg hover:bg-red-100 transition-colors"
+                                    onClick={() => void handleOpenPreview(video)}
+                                    title="Preview rendered MP4 in 9:16 vertical player"
+                                    className="p-1.5 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors"
                                   >
-                                    <Upload className="w-3.5 h-3.5" />
-                                    <span>Upload</span>
+                                    <Play className="w-4 h-4" />
                                   </button>
-                                )}
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              disabled={planningVideoId === video.id}
-                              onClick={() => void handlePlanExistingVideo(video)}
-                              title="Generate AI Script & Scenes"
-                              className="p-1.5 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors"
-                            >
-                              <Sparkles className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void onDelete(video.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
+                                  <button
+                                    type="button"
+                                    disabled={downloadingVideoId === video.id}
+                                    onClick={() => void handleDownloadMp4(video)}
+                                    className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                                  >
+                                    <Download className="w-4 h-4" />
+                                  </button>
+                                  {!video.youtubeVideoId && video.status === 'ready' && (
+                                    <button
+                                      type="button"
+                                      disabled={uploadingVideoId === video.id}
+                                      onClick={() => void handleUploadToYouTube(video)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 rounded-lg hover:bg-red-100 dark:hover:bg-red-950/70 transition-colors"
+                                    >
+                                      <Upload className="w-3.5 h-3.5" />
+                                      <span>Upload</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                disabled={planningVideoId === video.id}
+                                onClick={() => void handlePlanExistingVideo(video)}
+                                title="Generate AI Script & Scenes"
+                                className="p-1.5 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors"
+                              >
+                                <Sparkles className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDeleteConfirm(video)}
+                                title="Delete video"
+                                aria-label={`Delete ${video.title}`}
+                                className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -675,6 +735,105 @@ export function VideosView({
             </div>
           </div>
         </>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-video-title"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="delete-video-title" className="text-base font-semibold text-slate-900 dark:text-white">
+                    Delete &ldquo;{deleteTarget.title}&rdquo;?
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {deleteTarget.youtubeVideoId
+                      ? 'This permanently deletes the video from YouTube and cannot be undone.'
+                      : 'This removes the video from your queue and cancels any pending generation jobs.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close delete dialog"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-300 space-y-2">
+                <div>{deleteError}</div>
+                <button
+                  type="button"
+                  disabled={deletingBusy}
+                  onClick={() => void executeConfirmDelete(lastDeleteMode)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${deletingBusy ? 'animate-spin' : ''}`} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 pt-2">
+              {deleteTarget.youtubeVideoId ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={deletingBusy}
+                    onClick={() => void executeConfirmDelete(true)}
+                    className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-colors disabled:opacity-50"
+                  >
+                    {deletingBusy && lastDeleteMode
+                      ? 'Deleting from YouTube and App...'
+                      : 'Delete from YouTube and App'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingBusy}
+                    onClick={() => void executeConfirmDelete(false)}
+                    className="w-full px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors disabled:opacity-50"
+                  >
+                    {deletingBusy && !lastDeleteMode
+                      ? 'Removing from app...'
+                      : 'Delete from app only (keep on YouTube)'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={deletingBusy}
+                  onClick={() => void executeConfirmDelete(false)}
+                  className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-colors disabled:opacity-50"
+                >
+                  {deletingBusy ? 'Deleting...' : 'Delete Video'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeleteTarget(null)}
+                className="w-full px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 9:16 Vertical Video Preview Modal */}
@@ -691,7 +850,7 @@ export function VideosView({
                 <h3 id="mp4-preview-title" className="text-base font-semibold text-slate-900 dark:text-white truncate">
                   {previewVideo.title}
                 </h3>
-                <p className="text-xs text-slate-500 font-mono">9:16 Vertical Preview</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">9:16 Vertical Preview</p>
               </div>
               <button
                 type="button"
@@ -730,7 +889,7 @@ export function VideosView({
                 type="button"
                 disabled={downloadingVideoId === previewVideo.id}
                 onClick={() => void handleDownloadMp4(previewVideo)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700"
               >
                 <Download className="w-4 h-4" />
                 <span>Download MP4</span>
@@ -753,156 +912,9 @@ export function VideosView({
 
       {/* Toast Notification (above bottom nav on mobile) */}
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 rounded-xl shadow-xl text-xs font-medium flex items-center gap-2 animate-fade-in">
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 rounded-xl shadow-xl text-xs font-medium flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
           <span>{toastMessage}</span>
-        </div>
-      )}
-
-      {/* Create Video Modal / Sheet */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="video-modal-title"
-        >
-          <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 sm:rounded-2xl shadow-2xl overflow-hidden min-h-screen sm:min-h-0 flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3 id="video-modal-title" className="text-base font-semibold text-slate-900 dark:text-white">
-                Queue Planned Video
-              </h3>
-              <button
-                type="button"
-                onClick={onCloseModal}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="p-6 space-y-4 flex-1 overflow-y-auto">
-              {formError && (
-                <div className="p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl">
-                  {formError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Content Profile
-                </label>
-                <select
-                  value={channelId || channels[0]?.id || ''}
-                  onChange={(e) => setChannelId(e.target.value)}
-                  required
-                  aria-label="Content Profile"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
-                >
-                  {channels.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({(c.format ?? DEFAULT_CHANNEL_FORMAT) === 'short' ? 'Short' : 'Long'})
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Select the channel guidelines and voice settings for this video.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Marcus Aurelius on Controlling Anger"
-                  aria-label="Title"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Topic
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={topic}
-                  onChange={(e) => setTopic(e.target.value)}
-                  placeholder="e.g. Stoic morning routine principles"
-                  aria-label="Topic"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Target Length (seconds)
-                </label>
-                <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                  {queueLengthPresets.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setTargetLengthSeconds(preset)}
-                      className={`px-3 py-1.5 text-xs font-mono rounded-lg border transition-colors ${
-                        targetLengthSeconds === preset
-                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-slate-900'
-                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      {preset}s
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="number"
-                  min={5}
-                  max={maxQueueLength}
-                  required
-                  value={targetLengthSeconds}
-                  onChange={(e) => setTargetLengthSeconds(Number(e.target.value))}
-                  aria-label="Target Length in seconds"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Scheduled For (optional)
-                </label>
-                <input
-                  type="datetime-local"
-                  value={scheduledForInput}
-                  onChange={(e) => setScheduledForInput(e.target.value)}
-                  aria-label="Scheduled For"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={onCloseModal}
-                  className="px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting || channels.length === 0}
-                  className="px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-50"
-                >
-                  {submitting ? 'Saving...' : 'Add Video'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
 
@@ -916,11 +928,14 @@ export function VideosView({
         />
       )}
 
-      {generatePlanModalOpen && (
+      {modalOpen && (
         <GeneratePlanModal
           channels={channels}
-          onClose={() => setGeneratePlanModalOpen(false)}
-          onPlanCreated={() => setToastMessage('AI video plan successfully created.')}
+          onClose={onCloseModal}
+          onPlanCreated={() => setToastMessage('Video plan created.')}
+          onUpdateVideo={onUpdate}
+          onApproveGenerate={(video) => void handleGenerateFullVideo(video)}
+          onNavigateToKeys={onNavigateToKeys}
         />
       )}
     </div>

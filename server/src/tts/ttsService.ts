@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Scene, Video } from '../../../shared/src/index.js';
 import { channelsRepo, videosRepo } from '../db/repositories/index.js';
-import { keyPoolManager } from '../keypool/index.js';
+import { classifyProviderHttpError, keyPoolManager } from '../keypool/index.js';
 import type { KeyPoolManager } from '../keypool/keyPoolManager.js';
 import {
   AllKeysExhaustedError,
@@ -12,7 +12,7 @@ import {
   PipelineStageError,
 } from '../utils/errors.js';
 import { probeAudioDuration } from '../utils/ffmpeg.js';
-import { fetchWithRetry, isKeyRotationError } from '../utils/http.js';
+import { fetchWithRetry } from '../utils/http.js';
 import { createLogger } from '../utils/logger.js';
 import { ensureVideoWorkspace, fileExistsNonEmpty } from '../utils/workspace.js';
 import { findVoiceOption, ttsConfig } from './config.js';
@@ -82,7 +82,7 @@ export async function synthesizeTextWithDeepgram(
       acquired = await pool.getKey('deepgram');
     } catch (err) {
       if (err instanceof KeyPoolExhaustedError) {
-        throw new AllKeysExhaustedError('All Deepgram API keys are currently in cooldown.');
+        throw new AllKeysExhaustedError(await pool.buildDiagnosticSummary(['deepgram']));
       }
       throw err;
     }
@@ -119,40 +119,49 @@ export async function synthesizeTextWithDeepgram(
         const buffer = Buffer.from(arrayBuf);
         if (buffer.length === 0) {
           lastFailureReason = 'Deepgram returned empty audio payload.';
-          await pool.reportFailure('deepgram', acquired.keyIndex);
           continue;
         }
-        await pool.reportSuccess('deepgram', acquired.keyIndex);
+        await pool.markSuccess('deepgram', acquired.keyIndex);
         return buffer;
       }
 
       const errBody = await res.text();
       lastFailureReason = `Deepgram TTS error (${res.status}): ${errBody.slice(0, 240)}`;
+      const classified = classifyProviderHttpError(res.status, errBody);
       logger.warn('Deepgram TTS key failure', {
         provider: 'deepgram',
         keyIndex: acquired.keyIndex,
         status: res.status,
+        category: classified.category,
       });
 
-      if (isKeyRotationError(res.status, errBody)) {
-        await pool.reportFailure('deepgram', acquired.keyIndex);
+      if (classified.category === 'rate_limit') {
+        await pool.markExhausted('deepgram', acquired.keyIndex, classified.cooldownMs, {
+          httpStatus: res.status,
+          reason: classified.reason,
+        });
         continue;
       }
 
-      // Non-rotation 4xx error (e.g. invalid voice model)
+      if (classified.category === 'auth_invalid') {
+        await pool.markInvalid('deepgram', acquired.keyIndex, res.status, classified.reason);
+        continue;
+      }
+
+      // Non-key error (400 / 404 / 5xx) -> do NOT touch key state
       throw new PipelineStageError('tts', lastFailureReason, res.status);
     } catch (err) {
       if (err instanceof PipelineStageError) {
         throw err;
       }
       lastFailureReason = err instanceof Error ? err.message : String(err);
-      await pool.reportFailure('deepgram', acquired.keyIndex);
+      // Network/timeout failure after retries: do not poison key state
+      throw new PipelineStageError('tts', lastFailureReason, 502);
     }
   }
 
-  throw new AllKeysExhaustedError(
-    `All Deepgram API keys failed during TTS synthesis. Last error: ${lastFailureReason}`
-  );
+  const diagnostic = await pool.buildDiagnosticSummary(['deepgram']);
+  throw new AllKeysExhaustedError(`${diagnostic} (${lastFailureReason})`);
 }
 
 export const ttsService = {
